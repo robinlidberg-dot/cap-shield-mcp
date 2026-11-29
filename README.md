@@ -1,9 +1,35 @@
 # CAP-Shield MCP server
 
-Context selection and compression for AI agents — with the recall
-measured, not claimed.
+Context selection for AI agents: send your model the memory entries that
+answer the question, not the whole history — with the recall measured,
+not claimed. Compression of agent traffic comes with it.
+
+**LongMemEval-S, 500 questions: Recall@10 of 97.1 %** against a lexical
+baseline of 51.9 % (measured 2026-09-28).
 
 One file. No dependencies. No SDK required.
+
+## Trust & compliance
+
+- **Where it runs:** Stockholm (Fly.io, region `arn`). Memory and
+  dictionaries are stored on a dedicated volume there. Fly.io is a US
+  company.
+- **No model calls:** selection and compression run without a language
+  model, so CAP-Shield does not send your text to OpenAI, Anthropic or
+  any other model provider.
+- **GDPR consent per tenant:** training, aggregate statistics, automatic
+  retraining and context reduction are each off until you say yes.
+  Export and erasure (Art. 17) have their own endpoints; see
+  https://cap-shield-robin.fly.dev/privacy
+- **Dictionaries trained on your own traffic:** with consent, in your
+  isolated space, never shared with other customers. A retrained version
+  replaces the old one only if it compresses better on held-out data.
+- **Audit:** SHA-256 hash-chained event log, metadata only — tamper-evident,
+  not yet tamper-proof. Passes from `issue_pass` are ES256-signed and
+  verifiable by anyone at `/.well-known/jwks.json`.
+
+`list_packages`, `measure_traffic` and `/.well-known/cap-shield.json`
+return the same statement as `trust`.
 
 ## Why
 
@@ -13,7 +39,7 @@ raising inference cost by over 20 %. Around two thirds of production
 agent failures trace to context problems, not to the model being
 incapable.
 
-So the question is not how much you cut. It is whether what you kept was enough — and that is measured here, on a benchmark we did not choose: LongMemEval-S, 500 questions. Recall@10 of 97.1 % against a lexical baseline of 51.9 % (measured 2026-09-28 — figures update as retrieval does; fetch `.well-known/cap-shield.json` for the current number rather than trusting this file).
+So the question is not how much you cut. It is whether what you kept was enough — and that is measured on a benchmark we did not choose: LongMemEval-S, the figure at the top. Figures update as retrieval does; fetch `.well-known/cap-shield.json` for the current number rather than trusting this file.
 
 Recall@10 is the strict measure: a question counts only when ALL gold
 sessions were found. Finding half the answer means the agent answers
@@ -72,12 +98,18 @@ the server URL:
 https://cap-shield-robin.fly.dev/mcp
 ```
 
-Under **Authentication**, choose **No sign-in** — this server is
-authenticated with an API key, not OAuth (OAuth support is not built
-yet; see Status below). Claude will warn that anyone with the URL can
+Under **Authentication**, **No sign-in** works: the free tools below need
+no key at all, and the rest take an API key in a request header (see
+below) or a `sandbox_key`. Claude will warn that anyone with the URL can
 use the connector without sign-in — that warning is accurate, and is
-exactly why the free tools below need no key at all, while the rest
-do.
+exactly why only the free tools work that way.
+
+The server also supports **OAuth sign-in with a CAP-Shield account**
+(MCP authorization; metadata at
+`https://cap-shield-robin.fly.dev/.well-known/oauth-protected-resource`).
+A tool that needs an account, called without a key, answers 401 with
+where to sign in, so a client that supports MCP sign-in can start it
+itself.
 
 **`measure_traffic`, `list_packages`, `start_sandbox` and `verify_pass`
 work immediately**, with no header and no account — nothing more to
@@ -107,11 +139,11 @@ one this has actually been tested against.
 
 ### `measure_traffic` · *no account*
 
-Measure how much of your own agent traffic could be saved. NO ACCOUNT OR KEY NEEDED — use this first. Returns byte savings over the wire and, if a query is given, token savings from selective context retrieval. Nothing is stored: the text is compressed in memory and discarded. Rate limited to 20 calls per hour per IP.
+Measure how much of your own agent traffic could be saved. NO ACCOUNT OR KEY NEEDED — use this first. Returns byte savings over the wire and, if a query is given, token savings from selective context retrieval. With 20 or more messages it also compares our curated dictionary with one trained on half of your messages, measured on the other half ('own_traffic_dictionary'). Nothing is stored: the text is compressed in memory, any temporary dictionary is discarded with it. Rate limited to 20 calls per hour per IP. The response includes a 'trust' section: hosted in Stockholm, no language model called.
 
 ### `list_packages` · *no account*
 
-List the available dictionaries with their MEASURED compression, including the ones that perform badly. Each entry says whether it works one message at a time or only batched, and how many messages came out LARGER. No key needed.
+List the available dictionaries with their MEASURED compression, including the ones that perform badly. Each entry says whether it works one message at a time or only batched, and how many messages came out LARGER. No key needed. Also returns 'trust': where data is stored, GDPR consent per tenant, dictionaries trained only on your own traffic, and the audit log.
 
 ### `remember` · *requires a key*
 
@@ -326,7 +358,7 @@ longer has an account.
 
 ## Status
 
-Beta. MCP server 0.7.6, Python package 0.6.2.
+Beta. MCP server 0.7.7, Python package 0.6.3.
 
 Docs: https://cap-shield-robin.fly.dev/docs/quickstart
 Console: https://cap-shield-console.lovable.app

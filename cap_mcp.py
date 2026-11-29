@@ -48,7 +48,61 @@ from typing import Any
 
 BAS = os.environ.get("CAP_SHIELD_URL", "https://cap-shield-robin.fly.dev")
 PROTOKOLL = "2024-11-05"
-VERSION = "0.7.6"  # 2026-11-25: + verify_pass (steg 134)
+VERSION = "0.7.7"  # 2026-11-27: + förtroenderad (141), urvalslägen (144), stående instruktioner (145)
+
+# Steg 141: vad en agent behöver veta om VAR datan finns och VEM som
+# rör den, på det ställe den läser först. EN källa: gatewayen, upptäckts-
+# dokumentet och initialize läser alla härifrån. Varje rad är
+# kontrollerad mot koden (se patch_steg141.py) -- ändra inte en rad här
+# utan att ändra det den beskriver.
+FORTROENDE = {
+    "summary": (
+        "Hosted in Stockholm (Fly.io, region arn). No language model is "
+        "called inside the service. GDPR consent per tenant, off until "
+        "you say yes. Dictionaries trained only on your own traffic, in "
+        "your isolated space. Hash-chained audit log; passes are "
+        "ES256-signed and verifiable via JWKS."
+    ),
+    "hosting": (
+        "Fly.io, Stockholm region (arn). Memory and dictionaries are "
+        "stored on a dedicated volume there. Fly.io is a US company."
+    ),
+    "model_calls": (
+        "None. Selection and compression run without a language model, "
+        "so your text is not sent to OpenAI, Anthropic or any other "
+        "model provider by CAP-Shield."
+    ),
+    "gdpr": (
+        "Consent per tenant: training, aggregate_stats, auto_mature and "
+        "context_reduction are each off until you say yes, and "
+        "independent of each other. Export: GET /api/v1/gdpr/export. "
+        "Erasure (Art. 17): POST /api/v1/gdpr/erase, after reading "
+        "GET /api/v1/gdpr/erase-info."
+    ),
+    "own_dictionaries": (
+        "With training consent, dictionaries are trained on your own "
+        "traffic, stored in your isolated space and never shared with "
+        "other customers. A retrained version replaces the old one only "
+        "if it compresses better on held-out data neither was trained on."
+    ),
+    "audit": (
+        "Event log hash-chained with SHA-256, metadata only, never "
+        "message text. Tamper-evident, not tamper-proof: the chain head "
+        "is not yet attested outside our server. Passes from issue_pass "
+        "are ES256-signed JWTs anyone can verify at /.well-known/jwks.json."
+    ),
+    "details": "/privacy",
+}
+
+# Det en klient visar modellen vid initialize (MCP-fältet
+# "instructions"). Klienter som inte känner fältet ignorerar det.
+INSTRUKTIONER = (
+    "CAP-Shield selects the memory entries that answer a question within a "
+    "token budget (assemble_context), and compresses agent traffic. Start "
+    "with measure_traffic or start_sandbox; neither needs an account. "
+    "Trust: " + FORTROENDE["summary"] + " Details: list_packages returns a "
+    "'trust' section, and /privacy has the full statement."
+)
 
 
 # ----------------------------------------------------------------------
@@ -65,16 +119,23 @@ VERKTYG = [
             "Measure how much of your own agent traffic could be saved. "
             "NO ACCOUNT OR KEY NEEDED — use this first. Returns byte "
             "savings over the wire and, if a query is given, token savings "
-            "from selective context retrieval. Nothing is stored: the text "
-            "is compressed in memory and discarded. Rate limited to 20 "
-            "calls per hour per IP."
+            "from selective context retrieval. With 20 or more messages it "
+            "also compares our curated dictionary with one trained on half "
+            "of your messages, measured on the other half "
+            "('own_traffic_dictionary'). Nothing is stored: the text is "
+            "compressed in memory, any temporary dictionary is discarded "
+            "with it. Rate limited to 20 "
+            "calls per hour per IP. The response includes a 'trust' "
+            "section: hosted in Stockholm, no language model called."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "texts": {
                     "type": "array", "items": {"type": "string"},
-                    "description": "Your actual messages. 200 max.",
+                    "description": (
+                        "Your actual messages. 200 max; 20+ to also measure "
+                        "a dictionary trained on your own traffic."),
                 },
                 "query": {
                     "type": "string",
@@ -99,7 +160,10 @@ VERKTYG = [
             "List the available dictionaries with their MEASURED "
             "compression, including the ones that perform badly. Each entry "
             "says whether it works one message at a time or only batched, "
-            "and how many messages came out LARGER. No key needed."
+            "and how many messages came out LARGER. No key needed. Also "
+            "returns 'trust': where data is stored, GDPR consent per "
+            "tenant, dictionaries trained only on your own traffic, and "
+            "the audit log."
         ),
         "inputSchema": {"type": "object", "properties": {}},
     },
@@ -249,6 +313,74 @@ VERKTYG = [
                 "query": {"type": "string",
                           "description": "What you need context about."},
                 "token_budget": {"type": "integer", "default": 2000},
+                "entry_token_cap": {
+                    "type": "integer", "minimum": 50, "maximum": 4000,
+                    "description": (
+                        "Optional. Entries longer than this are returned as "
+                        "an excerpt (opening + best-matching passage, marked "
+                        "[...]), so more entries fit in the budget."),
+                },
+                "spread_over_time": {
+                    "type": "boolean", "default": False,
+                    "description": (
+                        "After the strongest matches, cover the whole "
+                        "timeline: for questions about an order of events, "
+                        "a progression or a summary."),
+                },
+                "fill_budget": {
+                    "type": "boolean", "default": False,
+                    "description": (
+                        "Use the whole budget instead of stopping where "
+                        "relevance drops."),
+                },
+                "include_standing": {
+                    "type": "boolean", "default": False,
+                    "description": (
+                        "Always include the user's standing instructions "
+                        "and preferences that fit this query ('Always ...', "
+                        "'I prefer ...', or tagged instruction/preference), "
+                        "even when worded differently from the question."),
+                },
+                "standing_budget": {
+                    "type": "integer", "minimum": 0, "maximum": 4000,
+                    "description": (
+                        "With include_standing: extra tokens for the "
+                        "instructions on top of token_budget, so they do not "
+                        "displace memories. 0 = inside token_budget."),
+                },
+                "auto_spread": {
+                    "type": "boolean", "default": False,
+                    "description": (
+                        "For questions about a progression ('in what order', "
+                        "'summarize', 'over time'), cover the whole timeline "
+                        "with short excerpts instead of the best matches."),
+                },
+                "entry_token_cap_speakers": {
+                    "type": "array", "items": {"type": "string"},
+                    "description": (
+                        "Optional, with entry_token_cap: shorten only entries "
+                        "from these speakers, e.g. [\"assistant\"]; the rest "
+                        "are returned whole."),
+                },
+                "whole_top": {
+                    "type": "integer", "minimum": 0, "maximum": 50,
+                    "description": (
+                        "Optional, with entry_token_cap: the N best matches "
+                        "are always returned whole."),
+                },
+                "speaker_weights": {
+                    "type": "object",
+                    "additionalProperties": {"type": "number", "minimum": 0, "maximum": 2},
+                    "description": (
+                        "Optional. Score multiplier per speaker label, e.g. "
+                        "{\"assistant\": 0.5} to favour what the user said "
+                        "over your own earlier replies."),
+                },
+                "order": {
+                    "type": "string", "enum": ["relevance", "time"],
+                    "default": "relevance",
+                    "description": "time = oldest first, so the model sees what came before what.",
+                },
                 "reduce": {
                     "type": "boolean",
                     "default": False,
@@ -786,7 +918,9 @@ def kor_verktyg(namn: str, arg: dict) -> dict:
         return _anrop("/api/v1/try", kropp, kraver_nyckel=False)
 
     if namn == "list_packages":
-        return _anrop("/api/v1/catalog/status", metod="GET",
+        # Steg 142: bara de engelska nycklarna; de svenska finns kvar i
+        # REST för befintliga klienter men behövs inte av en agent.
+        return _anrop("/api/v1/catalog/status?legacy=false", metod="GET",
                       kraver_nyckel=False)
 
     if namn == "remember":
@@ -837,6 +971,12 @@ def kor_verktyg(namn: str, arg: dict) -> dict:
         # reduktionen i memory_assemble() skulle aldrig nås från ett
         # RIKTIGT MCP-anrop, bara från ett direkt Python-anrop till
         # _mcp_utforare.
+        for _falt in ("entry_token_cap", "spread_over_time", "fill_budget",
+                      "include_standing", "standing_budget", "auto_spread",
+                      "speaker_weights", "entry_token_cap_speakers",
+                      "whole_top", "order"):
+            if arg.get(_falt) not in (None, False):
+                kropp[_falt] = arg[_falt]
         if arg.get("reduce"):
             kropp["reduce"] = True
         if arg.get("target_tokens"):
@@ -902,6 +1042,7 @@ def hantera(begaran: dict) -> dict | None:
             "protocolVersion": PROTOKOLL,
             "capabilities": {"tools": {}},
             "serverInfo": {"name": "cap-shield", "version": VERSION},
+            "instructions": INSTRUKTIONER,
         })
 
     if metod == "notifications/initialized":
