@@ -1,8 +1,8 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.robinlidberg-dot/cap-shield",
-  "description": "Context selection and compression for AI agents - recall measured, not claimed.",
-  "version": "0.7.7",
+  "description": "Memory, context selection and compression for AI agents - measured in tokens, money and energy.",
+  "version": "0.7.8",
   "repository": {
     "url": "https://github.com/robinlidberg-dot/cap-shield-mcp",
     "source": "github"
@@ -12,7 +12,7 @@
     {
       "registryType": "pypi",
       "identifier": "cap-shield",
-      "version": "0.6.3",
+      "version": "0.7.0",
       "transport": {
         "type": "stdio"
       },

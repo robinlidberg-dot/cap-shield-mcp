@@ -48,7 +48,7 @@ from typing import Any
 
 BAS = os.environ.get("CAP_SHIELD_URL", "https://cap-shield-robin.fly.dev")
 PROTOKOLL = "2024-11-05"
-VERSION = "0.7.7"  # 2026-11-27: + förtroenderad (141), urvalslägen (144), stående instruktioner (145)
+VERSION = "0.7.8"  # 2026-12-09: + context, conversation, budget_level, target_evidence_pct, extra_queries
 
 # Steg 141: vad en agent behöver veta om VAR datan finns och VEM som
 # rör den, på det ställe den läser först. EN källa: gatewayen, upptäckts-
