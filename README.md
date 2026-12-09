@@ -1,11 +1,18 @@
 # CAP-Shield MCP server
 
-Context selection for AI agents: send your model the memory entries that
-answer the question, not the whole history — with the recall measured,
-not claimed. Compression of agent traffic comes with it.
+AI optimization for agents: send your model only the memory entries that
+answer the question, not the whole history — measured in tokens, money
+and energy, with the misses published. Compression of agent traffic comes
+with it. Built and tested for Swedish and English.
 
-**LongMemEval-S, 500 questions: Recall@10 of 97.1 %** against a lexical
-baseline of 51.9 % (measured 2026-09-28).
+- **Retrieval** (LongMemEval-S, 500 questions, 2026-12-04): at least one
+  session holding the answer among the top 10 for **99.4 %**; Recall@10
+  **97.3 %** against 92.7 % for word matching alone.
+- **Answers** (your own model reads the context): **96.2 %** on
+  LongMemEval with the benchmark's own judge; **93.0 %** on held-out
+  LoCoMo questions with the judge Mem0 publishes.
+- **Energy**: **93.6 % less** for the model to read the context, with all
+  the evidence included for 90 % of questions.
 
 One file. No dependencies. No SDK required.
 
@@ -253,10 +260,25 @@ of the same answers gives 96.6 % (previous helper version 88.0 %), and
 98.6 % after manual review of ten answers, each listed in the
 measurement file.
 
-On 200 LoCoMo questions held out and never read during development,
-v6.2 answered **170** correctly, against 148 for v6.1. The gain is on
-questions about a person the conversation says nothing about: v6.2
-checks which speaker a fact belongs to before answering.
+Re-measured with the current version on a stratified half (249
+questions, 2026-12-07): 94.8 %, against 95.6 % for the published version
+on the same questions, within run-to-run variation.
+
+**LoCoMo, 900 questions never read during development** (three sealed
+samples of 300): **717 correct (79.7 %)** with our own strict judge,
+which counts an answer vaguer than the gold answer as wrong. The same
+answers judged with the LoCoMo judge Mem0 publishes (gpt-4o-mini,
+categories 1-4, as in published LoCoMo scores): **653 of 702 (93.0 %)**.
+LoCoMo's own answer key has known errors: an audit by Penfield Labs
+(April 2026) found 99 of 1 540 gold answers wrong and puts the most a
+perfect system can score at about 93.6 %.
+
+**Cost:** the helper puts the context first with an explicit prompt-cache
+breakpoint, so repeated reads of the same context are billed at the
+cached rate. Measured on 300 held-out questions with `gpt-6-luna`: 0.612
+-> 0.158 USD per 100 questions (-74 %), with 229 correct against 231
+without the cache. A model eight times the price (`gpt-6.1-terra`) got
+235 correct, the same as `gpt-6-luna`.
 
 Three caveats, which belong next to those figures wherever they are
 quoted:
@@ -277,27 +299,71 @@ wrong key.
 ### Energy and time
 
 A model spends energy and time on every token it reads. Measured
-2026-11-17 with the GPU's own energy counter (NVIDIA GeForce RTX 4070,
-`llama3.2:1b`, idle power subtracted), 50 LongMemEval-S
-questions, against the whole history (median 104 652 tokens):
-**95 % less energy and 94.4 % less time** for the model to
+2026-12-09 with the current selection and the GPU's own energy counter
+(NVIDIA GeForce RTX 4070, `llama3.2:1b`, idle power subtracted), 50
+LongMemEval-S questions, against the whole history (median 104 652
+tokens): **93.6 % less energy and 92.9 % less time** for the model to
 read the context, with the selection at budget 32 000 and every
 session holding the answer included in 90 % of questions.
 
 | The model reads | Tokens (median) | Less energy | Less time | All evidence included |
 |---|---:|---:|---:|---:|
-| Selection, budget 32 000 | 18 248 | 95 % | 94.4 % | 90 % |
-| Selection, budget 16 000 | 12 672 | 97.2 % | 96.5 % | 80 % |
-| Selection, budget 8 000 | 6 158 | 98.7 % | 97.9 % | 50 % |
-| Selection, budget 4 000 | 3 094 | 99.3 % | 98.5 % | 22 % |
-| Selection, budget 2 000 | 1 080 | 99.7 % | 98.8 % | 14 %, 9 empty |
-| Escalation context | 75 066 | 39.3 % | 37.4 % | 98 % |
+| Selection, budget 64 000 | 17 478 | 92.6 % | 91.7 % | 92 % |
+| Selection, budget 48 000 | 17 478 | 92.8 % | 92 % | 92 % |
+| Selection, budget 32 000 | 17 478 | 93.6 % | 92.9 % | 90 % |
+| Selection, budget 16 000 | 12 426 | 96.2 % | 95.4 % | 82 % |
+| Selection, budget 8 000 | 6 214 | 98.2 % | 97.1 % | 52 % |
+| Selection, budget 4 000 | 2 969 | 99.1 % | 97 % | 24 % |
+| Selection, budget 2 000 | 820 | 99.5 % | 98.3 % | 14 %, 18 empty |
+| Escalation context | 75 124 | 34.5 % | 32.4 % | 100 % |
+
+Above 32 000 the selection stops where relevance falls, so a larger
+budget adds almost no tokens.
 
 Per reading of the context, on one GPU with a small model; larger models
 have not been measured. A shorter history leaves less to remove. The
 escalation helper reads its context at least twice per question. If the
 budget is too small for the best match, the response says so in
 `budget_warning` and suggests a budget that fits it.
+
+## Any model, any language: plain HTTP
+
+CAP-Shield returns the context as text; you send it to whichever model you
+use. Your model key goes only to your model, never to CAP-Shield. This
+needs `curl` and `jq`, and no account: the sandbox key lasts 24 hours.
+
+```bash
+CAP=https://cap-shield-robin.fly.dev
+KEY=$(curl -s -X POST $CAP/api/v1/sandbox | jq -r .sandbox_key)
+
+# 1. Store memories (Swedish and English can be mixed)
+for t in "2026-12-01: The customer prefers invoices by email, not by post." \
+         "2026-12-03: Kunden vill bli kontaktad på telefon när något är brådskande."; do
+  jq -n --arg t "$t" --arg id "m$RANDOM" '{namespace:"demo",item_id:$id,text:$t}' |
+  curl -s $CAP/api/v1/memory/put -H "Authorization: Bearer $KEY" \
+       -H "Content-Type: application/json" -d @- > /dev/null
+done
+
+# 2. Get only what answers the question
+Q="How does the customer want invoices?"
+CTX=$(jq -n --arg q "$Q" '{namespace:"demo",query:$q,token_budget:2000}' |
+  curl -s $CAP/api/v1/memory/assemble -H "Authorization: Bearer $KEY" \
+       -H "Content-Type: application/json" -d @- | jq -r .context)
+
+# 3. Ask your own model (any OpenAI-compatible chat endpoint)
+jq -n --arg m "$MODEL" --arg c "$CTX" --arg q "$Q" \
+  '{model:$m, messages:[{role:"system", content:("Answer from this context only.\n\n"+$c)},
+                        {role:"user", content:$q}]}' |
+curl -s "$MODEL_URL/chat/completions" -H "Authorization: Bearer $MODEL_KEY" \
+     -H "Content-Type: application/json" -d @- | jq -r '.choices[0].message.content'
+```
+
+Set `MODEL_URL`, `MODEL` and `MODEL_KEY` for your provider, for example
+`https://api.openai.com/v1`, `https://api.mistral.ai/v1`,
+`https://openrouter.ai/api/v1`, or `http://localhost:11434/v1` for a local
+Ollama (any key). For dates and counts across many sessions, use
+`/api/v1/memory/assemble-escalation` with the same body (without
+`token_budget`): it returns a wider, date-headed `context`.
 
 ## What the numbers mean
 

@@ -195,6 +195,13 @@ VERKTYG = [
                         "just no longer chosen. Omit to keep it eligible "
                         "indefinitely, as before this field existed."),
                 },
+                "context": {
+                    "type": "string",
+                    "description": (
+                        "Optional. Text that came just before this entry, "
+                        "e.g. the question a reply answers. Used only to "
+                        "find the entry later; the stored text is unchanged."),
+                },
             },
             "required": ["namespace", "text"],
         },
@@ -227,9 +234,17 @@ VERKTYG = [
                                     "64 characters. Same id overwrites. "
                                     "Omit for a generated one.")},
                             "ttl_days": {"type": "integer"},
+                            "context": {"type": "string"},
                         },
                         "required": ["text"],
                     },
+                },
+                "conversation": {
+                    "type": "boolean", "default": False,
+                    "description": (
+                        "The items are turns of one conversation, in order: "
+                        "each is then also found through the turn before it. "
+                        "Use it when storing chat history."),
                 },
             },
             "required": ["namespace", "items"],
@@ -313,6 +328,22 @@ VERKTYG = [
                 "query": {"type": "string",
                           "description": "What you need context about."},
                 "token_budget": {"type": "integer", "default": 2000},
+                "budget_level": {
+                    "type": "string", "enum": ["low", "medium", "high"],
+                    "description": (
+                        "Instead of token_budget: low, medium or high, the "
+                        "smallest measured budget that included all the "
+                        "evidence for 80, 90 or 95 % of questions. "
+                        "budget_choice in the response says what was used."),
+                },
+                "target_evidence_pct": {
+                    "type": "number", "minimum": 1, "maximum": 100,
+                    "description": (
+                        "Instead of token_budget: the share of questions "
+                        "that should get all their evidence, any value; the "
+                        "smallest budget reaching it on the measured curve "
+                        "is used."),
+                },
                 "entry_token_cap": {
                     "type": "integer", "minimum": 50, "maximum": 4000,
                     "description": (
@@ -367,6 +398,17 @@ VERKTYG = [
                     "description": (
                         "Optional, with entry_token_cap: the N best matches "
                         "are always returned whole."),
+                },
+                "extra_queries": {
+                    "type": "array", "items": {"type": "string"},
+                    "maxItems": 5,
+                    "description": (
+                        "Optional. 2-5 sub-questions or imagined answers you "
+                        "write yourself (e.g. for 'What recipes has Joanna "
+                        "made?': 'Joanna baked a dessert', 'I cooked a new "
+                        "dish for dinner'). Each is searched too and the "
+                        "results combined; use it for questions whose answer "
+                        "is spread over several memories."),
                 },
                 "speaker_weights": {
                     "type": "object",
@@ -931,6 +973,8 @@ def kor_verktyg(namn: str, arg: dict) -> dict:
             "text": arg["text"]}
         if arg.get("ttl_days"):
             kropp["ttl_days"] = arg["ttl_days"]
+        if arg.get("context"):                               # steg 172b
+            kropp["context"] = arg["context"]
         return _anrop("/api/v1/memory/put", kropp)
 
     if namn == "list_memories":
@@ -958,14 +1002,25 @@ def kor_verktyg(namn: str, arg: dict) -> dict:
                     "text": p.get("text", "")}
             if p.get("ttl_days"):
                 post["ttl_days"] = p["ttl_days"]
+            if p.get("context"):                             # steg 172b
+                post["context"] = p["context"]
             poster.append(post)
-        return _anrop("/api/v1/memory/put-batch",
-                      {"namespace": arg["namespace"], "items": poster})
+        kropp = {"namespace": arg["namespace"], "items": poster}
+        if arg.get("conversation"):
+            kropp["conversation"] = True
+        return _anrop("/api/v1/memory/put-batch", kropp)
 
     if namn == "assemble_context":
-        kropp = {
-            "namespace": arg["namespace"], "query": arg["query"],
-            "token_budget": arg.get("token_budget", 2000)}
+        kropp = {"namespace": arg["namespace"], "query": arg["query"]}
+        # Steg 170: en nivå eller ett täckningsmål utan uttryckligt
+        # token_budget får inte skrivas över av verktygets standard.
+        if arg.get("budget_level"):
+            kropp["budget_level"] = arg["budget_level"]
+        if arg.get("target_evidence_pct") is not None:
+            kropp["target_evidence_pct"] = arg["target_evidence_pct"]
+        if "token_budget" in arg or not (
+                kropp.get("budget_level") or "target_evidence_pct" in kropp):
+            kropp["token_budget"] = arg.get("token_budget", 2000)
         # FAS L: utan detta skulle reduce/target_tokens tystna HÄR —
         # _mcp_utforare()s SAMTYCKE_KRAVS-kontroll och själva
         # reduktionen i memory_assemble() skulle aldrig nås från ett
@@ -974,7 +1029,7 @@ def kor_verktyg(namn: str, arg: dict) -> dict:
         for _falt in ("entry_token_cap", "spread_over_time", "fill_budget",
                       "include_standing", "standing_budget", "auto_spread",
                       "speaker_weights", "entry_token_cap_speakers",
-                      "whole_top", "order"):
+                      "whole_top", "order", "extra_queries"):
             if arg.get(_falt) not in (None, False):
                 kropp[_falt] = arg[_falt]
         if arg.get("reduce"):

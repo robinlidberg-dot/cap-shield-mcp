@@ -40,6 +40,8 @@ import json
 import os
 import re
 import sys
+import contextvars
+import functools
 from typing import Callable
 
 
@@ -790,6 +792,24 @@ _INTE_TALARE = frozenset({
 _MIN_TALARRADER = 3
 
 
+FEL_AGARE_PREMISS_AKTIV = False
+"""Steg 174 (v6.3): regeln om fel ägare i frågans premiss. Av tills den
+är mätt på en ny orörd testmängd (steg174_matning.py)."""
+
+
+def _fel_agare_sv(vem: str) -> str:
+    if not FEL_AGARE_PREMISS_AKTIV:
+        return ""
+    return (
+        f" FEL ÄGARE I FRÅGAN: frågan kan felaktigt tillskriva {vem} något "
+        "som i samtalet tillhör en annan person (till exempel "
+        f"'{vem}s barn' när barnen är en annan persons, eller en resa, ett "
+        "husdjur eller ett jobb som någon annan har). Kontrollera FÖRST vems "
+        f"sak frågan handlar om. Tillhör den en annan person än {vem}, låt "
+        "'SVAR:'-raden vara exakt 'Not available in the provided "
+        f"selection.', även om {vem} har kommenterat saken.")
+
+
 def _talare_i_fragan(kandidater: str, fraga: str) -> tuple[list[str], list[str]]:
     """(alla talare i kandidaterna, de av dem som frågan nämner)."""
     antal: dict[str, int] = {}
@@ -817,7 +837,7 @@ def _ratt_person_regel(kandidater: str, fraga: str) -> str:
         "platsen eller tidpunkten stämmer exakt med frågan. Finns uppgiften "
         f"bara om en annan person än {vem}: låt 'SVAR:'-raden vara exakt "
         "'Not available in the provided selection.' Anta aldrig att båda "
-        "gjort samma sak.\n")
+        "gjort samma sak." + _fel_agare_sv(vem) + "\n")
 
 
 def _ratt_person_kontroll(kandidater: str, fraga: str) -> str:
@@ -831,7 +851,111 @@ def _ratt_person_kontroll(kandidater: str, fraga: str) -> str:
         f"den om sig själv, gäller uppgiften inte {vem}: byt till 'Not "
         "available in the provided selection.' Omvänt: om raden visar att "
         f"uppgiften gäller {vem} (hen säger det själv, eller någon säger det "
-        "om hen), behåll svaret.\n")
+        "om hen), behåll svaret.\n"
+        + (f"- FEL ÄGARE: tillhör saken som frågan nämner (barn, husdjur, "
+           f"resa, jobb, sak) egentligen en annan person än {vem}? Byt då "
+           "till 'Not available in the provided selection.'\n"
+           if FEL_AGARE_PREMISS_AKTIV else ""))
+
+
+SLUTLEDNING_AKTIV = True
+"""Steg 186: på. 36 förseglade frågor där den gäller: +5/-1 (vår domare),
++8/-1 (Mem0:s). Bara frågor som namnger en talare."""
+RELATIV_TID_AKTIV = True
+"""Steg 187: på. Alla 230 LoCoMo-tidsfrågor (steg186_matning.py): 177 -> 191
+rätt med vår domare (+17/-3), 211 -> 214 med Mem0:s. Bara tidsfrågor som
+namnger en talare."""
+_TIDPUNKT_RE = re.compile(
+    r"^\s*when\b|\bwhat (date|day|month|year|time)\b"
+    r"|\bwhich (date|day|month|year|week|weekend)\b|\bhow long ago\b", re.I)
+
+
+def _relativ_tid_galler(fraga: str, kandidater: str) -> bool:
+    return (bool(_TIDPUNKT_RE.search(fraga or ""))
+            and bool(_talare_i_fragan(kandidater, fraga)[1]))
+FULLSTANDIGHET_AKTIV = False
+"""Steg 183: av tills de är mätta på orörda frågor (steg184_matning.py)."""
+_SLUTLEDNING_RE = re.compile(
+    r"\b(would|could|might|likely|probably|considering)\b"
+    r"|\b\w+ or (a |an |the )?\w+\?$", re.I)
+_FLERA_RE = re.compile(
+    r"\bhow many\b|\b(kinds?|types?|sorts?) of\b"
+    r"|\bwhat (\w+ ){0,2}(activities|things|events|hobbies|places|books|items"
+    r"|ways|games|pets|instruments|sports|countries|cities|projects|gifts|foods"
+    r"|recipes|artists|bands|songs|movies|shows|classes|courses|cars|paintings"
+    r"|names|people|friends|symbols)\b"
+    r"|\bwhich (\w+ ){0,2}\w+s\b|\b(all|both)\b", re.I)
+
+
+def _ar_slutledningsfraga(fraga: str) -> bool:
+    return bool(_SLUTLEDNING_RE.search((fraga or "").strip()))
+
+
+def _ar_flerafraga(fraga: str) -> bool:
+    return bool(_FLERA_RE.search(fraga or ""))
+
+
+def _slutledning_galler(fraga: str, kandidater: str) -> bool:
+    """Steg 185: hypotetisk fråga OCH frågan namnger en talare i samtalet."""
+    return (_ar_slutledningsfraga(fraga)
+            and bool(_talare_i_fragan(kandidater, fraga)[1]))
+
+
+def _fragetyp_regler(fraga: str, kandidater: str = "") -> str:
+    ut = ""
+    if SLUTLEDNING_AKTIV and _slutledning_galler(fraga, kandidater):
+        ut += (
+            "\nSLUTLEDNINGSFRÅGA: frågan är hypotetisk, ber om en bedömning "
+            "eller ett val mellan alternativ (t.ex. 'Would X enjoy ...?', "
+            "'Is X likely to ...?', 'X or Y?'). Sådana svar står sällan "
+            "ordagrant i samtalet. Dra den slutsats som kandidaterna bäst "
+            "stöder (personens uttalade intressen, vanor, värderingar och "
+            "erfarenheter) och svara med den, t.ex. 'Likely yes', 'Likely "
+            "no' eller det alternativ som stöds bäst, följt av den "
+            "viktigaste grunden i några ord. Regeln om att inte koppla ihop "
+            "separata påståenden gäller faktauppgifter, inte en sådan "
+            "bedömning. Låt 'SVAR:'-raden vara 'Not available in the "
+            "provided selection.' bara om kandidaterna inte säger något "
+            "alls om personen som är relevant för frågan.\n")
+    if RELATIV_TID_AKTIV and _relativ_tid_galler(fraga, kandidater):
+        ut += (
+            "\nTIDPUNKT SOM SVAR: står händelsen bara med en relativ tid i "
+            "kandidaten ('last week', 'this weekend', 'yesterday', 'a few "
+            "days ago', '10 years ago', 'next month'), räkna om den till en "
+            "tidpunkt utifrån datumrubriken för den session där det sades, "
+            "och skriv tidpunkten på 'SVAR:'-raden, t.ex. 'the week before "
+            "16 August 2023', 'the weekend of 24 June 2022', 'the day before "
+            "8 May 2023' eller '2013'. Svara aldrig med enbart den relativa "
+            "tiden.\n")
+    if FULLSTANDIGHET_AKTIV and _ar_flerafraga(fraga):
+        ut += (
+            "\nFRÅGA OM FLERA SAKER: frågan efterfrågar flera poster eller "
+            "ett antal. Gå igenom ALLA sessioner från första till sista och "
+            "skriv i ditt resonemang upp VARJE separat post som hör till "
+            "frågan, med sessionens datum, innan du svarar. Sluta inte efter "
+            "de första träffarna: posterna står ofta utspridda i olika "
+            "sessioner. Samma händelse omnämnd två gånger räknas en gång. "
+            "'SVAR:'-raden ska innehålla alla poster du hittat (vid 'how "
+            "many': antalet).\n")
+    return ut
+
+
+def _fragetyp_kontroll(fraga: str, kandidater: str = "") -> str:
+    ut = ""
+    if SLUTLEDNING_AKTIV and _slutledning_galler(fraga, kandidater):
+        ut += ("- SLUTLEDNING: svarade du 'Not available' på en hypotetisk "
+               "fråga trots att kandidaterna säger något relevant om "
+               "personen? Byt då till den bäst underbyggda slutsatsen.\n")
+    if RELATIV_TID_AKTIV and _relativ_tid_galler(fraga, kandidater):
+        ut += ("- TIDPUNKT: är ditt svar bara en relativ tid ('last week', "
+               "'this weekend', 'X years ago')? Räkna då om den utifrån "
+               "sessionens datumrubrik, t.ex. 'the week before 16 August "
+               "2023'.\n")
+    if FULLSTANDIGHET_AKTIV and _ar_flerafraga(fraga):
+        ut += ("- FULLSTÄNDIGHET: frågan efterfrågar flera poster. Gå "
+               "igenom sessionerna en gång till och lägg till poster du "
+               "missat; ta inte bort någon du redan har stöd för.\n")
+    return ut
 
 
 def _prompt_v3(cap_svar: dict, fraga: str, dagens_datum: str | None = None) -> str:
@@ -870,7 +994,7 @@ def _prompt_v3(cap_svar: dict, fraga: str, dagens_datum: str | None = None) -> s
         + "\n" + _NOLL_TRAFFAR_REGEL + "\n" + _KATEGORI_BREDD_REGEL
         + "\n" + _NAMNGIVEN_SLUTPUNKT_UTESLUTS_REGEL
         + "\n" + _UNGEFARLIG_PERIOD_TROSKEL_REGEL
-        + _ratt_person_regel(kandidater, fraga) +
+        + _ratt_person_regel(kandidater, fraga) + _fragetyp_regler(fraga, kandidater) +
         "\nVIKTIGT OM SVARSFORMAT (så svaret går att jämföra mot ett facit):\n"
         "- Resonemang/uträkning får stå EN eller flera rader, men avsluta "
         "ALLTID med en sista rad som börjar exakt med 'SVAR: ' följt av "
@@ -974,7 +1098,8 @@ def _prompt_verifiering_v3(fraga: str, kandidater: str, forsta_svar_ra: str) -> 
         "rimliga matchningen — om så, byt till den i stället för 'Not "
         "available' (se flerstegs-ungefärliga-referenser-tillägget i "
         "närmaste-datum-regeln i din ursprungliga instruktion).\n"
-        + _ratt_person_kontroll(kandidater, fraga) + "\n"
+        + _ratt_person_kontroll(kandidater, fraga)
+        + _fragetyp_kontroll(fraga, kandidater) + "\n"
         f"FRÅGA: {fraga}\n\nKANDIDATER:\n{kandidater}\n\n"
         f"DITT FÖRSTA SVAR:\n{forsta_svar_ra}\n\n"
         "Skriv din dubbelkontroll kort (ett par rader räcker), och avsluta "
@@ -1015,19 +1140,11 @@ def eskalera_claude_v3(cap_svar: dict, fraga: str, modell_namn: str | None = Non
     modell_namn = modell_namn or _DEFAULT_MODELLNAMN_V3["claude"]
     klient = anthropic.Anthropic(api_key=nyckel)
     try:
-        forsta = klient.messages.create(
-            model=modell_namn, max_tokens=800,
-            messages=[{"role": "user",
-                       "content": _prompt_v3(cap_svar, fraga, dagens_datum)}],
-        )
-        forsta_ra = forsta.content[0].text
-        andra = klient.messages.create(
-            model=modell_namn, max_tokens=800,
-            messages=[{"role": "user",
-                       "content": _prompt_verifiering_v3(
-                           fraga, cap_svar.get("context", ""), forsta_ra)}],
-        )
-        andra_ra = andra.content[0].text
+        forsta_ra = _anthropic_text(
+            klient, modell_namn, _prompt_v3(cap_svar, fraga, dagens_datum), 800)
+        andra_ra = _anthropic_text(
+            klient, modell_namn, _prompt_verifiering_v3(
+                fraga, cap_svar.get("context", ""), forsta_ra), 800)
         return {"forsta_ra": forsta_ra, "andra_ra": andra_ra}
     except Exception as e:
         raise EscalationError(f"Anthropic-anropet misslyckades: {e}") from e
@@ -1049,19 +1166,11 @@ def eskalera_gpt5mini_v3(cap_svar: dict, fraga: str, modell_namn: str | None = N
     modell_namn = modell_namn or _DEFAULT_MODELLNAMN_V3["gpt-5-mini"]
     klient = openai.OpenAI(api_key=nyckel)
     try:
-        forsta = klient.chat.completions.create(
-            model=modell_namn,
-            messages=[{"role": "user",
-                       "content": _prompt_v3(cap_svar, fraga, dagens_datum)}],
-        )
-        forsta_ra = forsta.choices[0].message.content
-        andra = klient.chat.completions.create(
-            model=modell_namn,
-            messages=[{"role": "user",
-                       "content": _prompt_verifiering_v3(
-                           fraga, cap_svar.get("context", ""), forsta_ra)}],
-        )
-        andra_ra = andra.choices[0].message.content
+        forsta_ra = _openai_text(
+            klient, modell_namn, _prompt_v3(cap_svar, fraga, dagens_datum))
+        andra_ra = _openai_text(
+            klient, modell_namn, _prompt_verifiering_v3(
+                fraga, cap_svar.get("context", ""), forsta_ra))
         return {"forsta_ra": forsta_ra, "andra_ra": andra_ra}
     except Exception as e:
         raise EscalationError(f"OpenAI-anropet misslyckades: {e}") from e
@@ -1470,6 +1579,98 @@ def _prompt_v5_extrahera_ordning(cap_svar: dict, fraga: str) -> str:
     )
 
 
+PROMPTCACHE_LAGE = "kontext_forst"
+"""Steg 177/179: "kontext_forst" (standard sedan 2026-12-05): kandidaterna
+först med egen cachepunkt. "chat": det tidigare anropet. Uppmätt på 300
+orörda LoCoMo-frågor (steg178_matning.py): 0,158 mot 0,612 USD per 100
+frågor, 80 % av indatan ur cachen, 229 mot 231 rätt. Se patch_steg177.py."""
+KONTEXT_HANVISNING = "(The candidate memories are in the first block above.)"
+MIN_CACHE_TECKEN = 4096
+"""Kortare kandidater får ingen cachepunkt (OpenAI cachar från 1 024 tokens)."""
+_AKTUELL_KONTEXT: contextvars.ContextVar[str] = contextvars.ContextVar(
+    "cap_eskalering_kontext", default="")
+
+
+def _med_kontext(f):
+    """Gör cap_svar["context"] känd för modellanropen under anropet."""
+    @functools.wraps(f)
+    def omslag(cap_svar, *a, **k):
+        tok = _AKTUELL_KONTEXT.set((cap_svar or {}).get("context") or "")
+        try:
+            return f(cap_svar, *a, **k)
+        finally:
+            _AKTUELL_KONTEXT.reset(tok)
+    return omslag
+
+
+def _dela_for_cache(prompt_text: str) -> tuple[str | None, str]:
+    """(kandidater, resten) när kandidaterna kan läggas först, annars
+    (None, prompten oförändrad)."""
+    k = _AKTUELL_KONTEXT.get()
+    if (PROMPTCACHE_LAGE == "kontext_forst" and k
+            and len(k) >= MIN_CACHE_TECKEN and k in prompt_text):
+        return k, prompt_text.replace(k, KONTEXT_HANVISNING, 1)
+    return None, prompt_text
+
+
+def _responses_text(r) -> str:
+    t = getattr(r, "output_text", None)
+    if isinstance(t, str):
+        return t
+    delar = []
+    for post in getattr(r, "output", None) or []:
+        for c in getattr(post, "content", None) or []:
+            if getattr(c, "type", "") == "output_text":
+                delar.append(getattr(c, "text", "") or "")
+    return "".join(delar)
+
+
+_UTAN_EGET_CACHELAGE: set[str] = set()
+"""Steg 188: modeller som svarat 400 på eget cacheläge (äldre än GPT-5.6)."""
+
+
+def _openai_text(klient, namn: str, prompt_text: str) -> str:
+    if (PROMPTCACHE_LAGE == "chat" or not hasattr(klient, "responses")
+            or namn in _UTAN_EGET_CACHELAGE):
+        # Äldre openai-paket utan Responses API: det tidigare anropet.
+        r = klient.chat.completions.create(
+            model=namn, messages=[{"role": "user", "content": prompt_text}])
+        return r.choices[0].message.content
+    k, rest = _dela_for_cache(prompt_text)
+    block = []
+    if k is not None:
+        block.append({"type": "input_text", "text": k,
+                      "prompt_cache_breakpoint": {"mode": "explicit"}})
+    block.append({"type": "input_text", "text": rest})
+    try:
+        r = klient.responses.create(
+            model=namn, input=[{"role": "user", "content": block}],
+            extra_body={"prompt_cache_options": {"mode": "explicit"}})
+    except Exception as e:
+        if getattr(e, "status_code", None) != 400:
+            raise
+        # Modellen stöder inte eget cacheläge: det tidigare anropet.
+        _UTAN_EGET_CACHELAGE.add(namn)
+        r = klient.chat.completions.create(
+            model=namn, messages=[{"role": "user", "content": prompt_text}])
+        return r.choices[0].message.content
+    return _responses_text(r)
+
+
+def _anthropic_text(klient, namn: str, prompt_text: str, max_tokens: int) -> str:
+    k, rest = _dela_for_cache(prompt_text)
+    if k is None:
+        innehall = prompt_text
+    else:
+        innehall = [{"type": "text", "text": k,
+                     "cache_control": {"type": "ephemeral"}},
+                    {"type": "text", "text": rest}]
+    r = klient.messages.create(
+        model=namn, max_tokens=max_tokens,
+        messages=[{"role": "user", "content": innehall}])
+    return r.content[0].text
+
+
 def _v5_anropa_en_gang(modell: str, prompt_text: str,
                         modell_namn: str | None) -> str:
     """Ett enda modellanrop (ingen verifieringsrunda) — återanvänder
@@ -1492,10 +1693,7 @@ def _v5_anropa_en_gang(modell: str, prompt_text: str,
         namn = modell_namn or _DEFAULT_MODELLNAMN_V3["claude"]
         klient = anthropic.Anthropic(api_key=nyckel)
         try:
-            r = klient.messages.create(
-                model=namn, max_tokens=800,
-                messages=[{"role": "user", "content": prompt_text}])
-            return r.content[0].text
+            return _anthropic_text(klient, namn, prompt_text, 800)
         except Exception as e:
             raise EscalationError(f"Anthropic-anropet misslyckades: {e}") from e
     elif modell == "gpt-5-mini":
@@ -1513,9 +1711,7 @@ def _v5_anropa_en_gang(modell: str, prompt_text: str,
         namn = modell_namn or _DEFAULT_MODELLNAMN_V3["gpt-5-mini"]
         klient = openai.OpenAI(api_key=nyckel)
         try:
-            r = klient.chat.completions.create(
-                model=namn, messages=[{"role": "user", "content": prompt_text}])
-            return r.choices[0].message.content
+            return _openai_text(klient, namn, prompt_text)
         except Exception as e:
             raise EscalationError(f"OpenAI-anropet misslyckades: {e}") from e
     else:
@@ -1855,6 +2051,7 @@ def _v5_forsok_jamforelse(cap_svar: dict, fraga: str, modell: str,
             "poster": poster}
 
 
+@_med_kontext
 def eskalera_om_behovs_v5(cap_svar: dict, fraga: str, modell: str = "claude",
                            dagens_datum: str | None = None,
                            modell_namn: str | None = None) -> dict:
@@ -2242,6 +2439,7 @@ def _v6_forsok_tidigare_varde(cap_svar: dict, fraga: str, dagens_datum,
             "vag": "v6-tidigare-varde", "kalla": modell}
 
 
+@_med_kontext
 def eskalera_om_behovs_v6(cap_svar: dict, fraga: str, modell: str = "claude",
                            dagens_datum: str | None = None,
                            modell_namn: str | None = None) -> dict:

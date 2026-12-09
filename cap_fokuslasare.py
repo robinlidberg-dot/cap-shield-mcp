@@ -461,7 +461,25 @@ def _regel_ratt_person(fraga: str, text: str) -> str:
         "Something another person says about themselves is NOT about "
         f"{vem}, even if the topic, place or time matches the question "
         f"exactly. If the fact exists only for someone other than {vem}, "
-        "the information is not available (treat it as case B2).\n\n")
+        "the information is not available (treat it as case B2)."
+        + _fel_agare_en(vem) + "\n\n")
+
+
+def _fel_agare_en(vem: str) -> str:
+    """Steg 174: samma regel om fel ägare som i eskaleringshjälpen."""
+    try:
+        from cap_escalate_helper import FEL_AGARE_PREMISS_AKTIV
+    except ImportError:
+        return ""
+    if not FEL_AGARE_PREMISS_AKTIV:
+        return ""
+    return (
+        f" The question may wrongly attribute to {vem} something that in the "
+        f"conversation belongs to another person (for example '{vem}'s "
+        "children' when the children are someone else's, or a trip, pet or "
+        "job someone else has). First check whose thing the question is "
+        f"about. If it belongs to someone other than {vem}, the information "
+        f"is not available (case B2), even if {vem} commented on it.")
 
 
 def prompt_avstaende(fraga: str, fragans_datum: str, text: str,
