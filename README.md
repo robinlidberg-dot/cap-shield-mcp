@@ -32,8 +32,12 @@ One file. No dependencies. No SDK required.
   isolated space, never shared with other customers. A retrained version
   replaces the old one only if it compresses better on held-out data.
 - **Audit:** SHA-256 hash-chained event log, metadata only — tamper-evident,
-  not yet tamper-proof. Passes from `issue_pass` are ES256-signed and
-  verifiable by anyone at `/.well-known/jwks.json`.
+  and the chain head is timestamped once a day by an independent RFC 3161
+  authority (FreeTSA, with DigiCert as fallback). The receipts are public at
+  `/.well-known/audit-anchors.json`, so a rewrite of anything before a
+  published receipt can be detected outside our server. Passes from
+  `issue_pass` are ES256-signed and verifiable by anyone at
+  `/.well-known/jwks.json`.
 
 `list_packages`, `measure_traffic` and `/.well-known/cap-shield.json`
 return the same statement as `trust`.

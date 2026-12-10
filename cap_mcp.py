@@ -87,9 +87,13 @@ FORTROENDE = {
     ),
     "audit": (
         "Event log hash-chained with SHA-256, metadata only, never "
-        "message text. Tamper-evident, not tamper-proof: the chain head "
-        "is not yet attested outside our server. Passes from issue_pass "
-        "are ES256-signed JWTs anyone can verify at /.well-known/jwks.json."
+        "message text. Tamper-evident, and the chain head is timestamped "
+        "once a day by an independent RFC 3161 authority (FreeTSA, "
+        "DigiCert as fallback); the "
+        "receipts are public at /.well-known/audit-anchors.json, so a "
+        "rewrite of anything before a published receipt can be detected "
+        "outside our server. Passes from issue_pass are ES256-signed JWTs "
+        "anyone can verify at /.well-known/jwks.json."
     ),
     "details": "/privacy",
 }
