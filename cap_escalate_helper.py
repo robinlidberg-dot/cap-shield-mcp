@@ -1947,6 +1947,12 @@ def _prompt_v5_extrahera_rakning(cap_svar: dict, fraga: str) -> str:
         "bara sin kategori) nämns flera gånger i olika kandidater: lista "
         "den ENDAST EN gång.\n"
         "- Ta med VARJE distinkt händelse/sak frågan syftar på.\n"
+        "- Om texten UTTRYCKLIGEN anger ANTALET för en grupp i stället "
+        'för att räkna upp dem (t.ex. "my team of 7 people", "I bought 3 '
+        'shirts", "we have two dogs"): ge den gruppen som ETT objekt, '
+        '{"sak": <kort beskrivning>, "antal": <talet>}, och lista INTE '
+        "också de enskilda medlemmarna av samma grupp. Alla andra poster "
+        "är strängar och räknas som en var.\n"
         "- Om inget relevant hittas: svara med en tom lista, [].\n\n"
         + _FAKTISKT_UTFORT_REGEL + "\n" + _UNGEFARLIG_PERIOD_TROSKEL_REGEL
         + "\n" + _NAMNGIVEN_SLUTPUNKT_UTESLUTS_REGEL +
@@ -1964,12 +1970,28 @@ def _v5_forsok_rakning(cap_svar: dict, fraga: str, modell: str,
     poster = _v5_parsa_json_lista(raw)
     if poster is None:
         return None
-    giltiga = [p for p in poster if isinstance(p, str) and p.strip()]
-    if not giltiga:
+    antal = _rakna_poster(poster)
+    if not antal:
         # Tomt (inget hittat ALLS) hanteras BÄTTRE av v3, som kan svara
         # "Not available..." korrekt i stället för att vi gissar här.
         return None
-    return {"svar": str(len(giltiga)), "rastext_extraktion": raw, "poster": poster}
+    return {"svar": str(antal), "rastext_extraktion": raw, "poster": poster}
+
+
+def _rakna_poster(poster: list) -> int:
+    """Steg 206: en sträng räknas som 1; {"sak", "antal"} som sitt antal
+    när det är ett heltal 1-1000 (annars 1)."""
+    summa = 0
+    for p in poster:
+        if isinstance(p, str):
+            summa += 1 if p.strip() else 0
+        elif isinstance(p, dict) and str(p.get("sak", "")).strip():
+            try:
+                n = float(p.get("antal", 1))
+            except (TypeError, ValueError):
+                n = 1
+            summa += int(n) if n == int(n) and 1 <= n <= 1000 else 1
+    return summa
 
 
 # TILLÄGG (2026-10-08), svar på fråga 97 — se _V5_JAMFORELSEFRAGA ovan för
@@ -2668,6 +2690,49 @@ def eskalera_om_behovs_v6(cap_svar: dict, fraga: str, modell: str = "claude",
                               f"{resultat.get('vag', '?')})"})
             return ut
     return resultat
+
+
+# Steg 211: talet först. "Over $270 more per night." blev underkänt mot
+# facit "$270" (steg 210, n=98) fast det stämmer med bevisen ("over $300"
+# mot "around $30"). Samma innehåll med talet först: "$270 more per night
+# (at least)." Bara svar som BÖRJAR med ett gränsord och ett tal.
+TALET_FORST = True
+_GRANSORD = {"over": "at least", "more than": "at least", "at least": "at least",
+             "just over": "a little over", "under": "at most",
+             "less than": "at most", "at most": "at most",
+             "just under": "a little under"}
+_GRANS_RE = re.compile(
+    r"^(just over|just under|more than|less than|at least|at most|over|under)\s+"
+    r"((?:[$\u20ac\u00a3]\s?)?\d[\d,]*(?:\.\d+)?(?:\s?(?:%|percent))?)"
+    r"(?=[\s.,;]|$)(.*)$", re.I | re.S)
+
+
+def _talet_forst(svar):
+    """'Over $270 more per night.' -> '$270 more per night (at least).'"""
+    if not TALET_FORST or not isinstance(svar, str):
+        return svar
+    m = _GRANS_RE.match(svar.strip())
+    if not m:
+        return svar
+    rest = m.group(3).rstrip()
+    punkt = rest.endswith(".")
+    rest = rest[:-1].rstrip() if punkt else rest
+    return f"{m.group(2)}{rest} ({_GRANSORD[m.group(1).lower()]})" + ("." if punkt else "")
+
+
+_v6_utan_talet_forst = eskalera_om_behovs_v6
+
+
+@functools.wraps(_v6_utan_talet_forst)
+def eskalera_om_behovs_v6(*args, **kwargs) -> dict:
+    res = _v6_utan_talet_forst(*args, **kwargs)
+    if isinstance(res, dict) and res.get("eskalerad") and isinstance(res.get("svar"), str):
+        ny = _talet_forst(res["svar"])
+        if ny != res["svar"]:
+            res = dict(res)
+            res["svar"] = ny
+            res["vag"] = f"{res.get('vag')}+talet-forst"
+    return res
 
 
 def eskalera_fran_minne(minne, namespace: str, fraga: str,

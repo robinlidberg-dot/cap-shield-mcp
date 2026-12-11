@@ -64,7 +64,9 @@ print_measurement(measure(
 ```
 
 No account, no key, nothing stored. The text is compressed in memory, the
-numbers are computed, and everything is discarded.
+numbers are computed, and everything is discarded. With 20 or more
+messages a temporary dictionary is trained in memory on half of them, to
+measure the other half, and discarded with the rest.
 
 Quotas: 200 messages, 512 kB, 20 measurements per hour per IP.
 
@@ -78,13 +80,18 @@ The response has four parts, and **three of them can be bad news**:
   batching is possible, batch — do not report the weak number and stop
   there; the batched figure is what the agent should act on.
 - `batched.saving_pct` — the same messages packed together.
+- `own_traffic_dictionary` — with 20 or more messages, our curated
+  dictionary against one trained on half of the messages, both measured
+  on the other half. Either can win; say which, with both figures.
 - `token_saving` — a different mechanism entirely. `measured: false`
   means there was not enough content, not that it failed.
 
-**A real result:** 30 short JSON messages gave −10.5 % individually with
-all 30 degraded, and 87.9 % batched. Reporting only the second number
-would be dishonest; reporting only the first would be useless. Report
-both, weak number first.
+Every byte figure is the encrypted packet as it goes over the wire.
+
+**A common pattern:** short JSON messages come out negative one at a
+time, with most of them degraded, and strongly positive batched.
+Reporting only the batched number would be dishonest; reporting only the
+first would be useless. Report both, weak number first.
 
 ### Cumulative
 
@@ -222,7 +229,8 @@ and `measure_traffic` settles it against the actual traffic.
 Two things that decide the outcome more than package choice:
 
 **Message size.** The packet header is 5 bytes and authenticated
-encryption adds 25. On a 62-byte message that is half the packet.
+encryption adds 23, 28 bytes per packet. On a 62-byte message that is
+almost half the packet.
 Batched, it is spread across the whole batch.
 
 **Whether batching is possible.** Some packages only work batched, and

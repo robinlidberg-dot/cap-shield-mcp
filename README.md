@@ -248,6 +248,14 @@ print(svar["svar"])
 Over MCP, call `assemble_escalation_context` and let your own model read
 the result.
 
+**Smaller context, optional.** Pass `token_budget="auto"` (REST and MCP:
+`"token_budget": "auto"`) and questions that show no sign of counting,
+comparing, time or several things get 32 000 tokens of context instead of
+the full budget. Measured on 249 LongMemEval-S questions with the official
+judge (2026-12-10/11): **235 against 236 correct, 32 % fewer tokens**. The
+three answers lost were all about time or order, so the default stays the
+full budget; the response shows the choice in `budget_choice`.
+
 ### How often the answer is right
 
 Answers produced 2026-11-16 with `gpt-6-luna`; official judging run

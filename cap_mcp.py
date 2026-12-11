@@ -48,7 +48,7 @@ from typing import Any
 
 BAS = os.environ.get("CAP_SHIELD_URL", "https://cap-shield-robin.fly.dev")
 PROTOKOLL = "2024-11-05"
-VERSION = "0.7.8"  # 2026-12-09: + context, conversation, budget_level, target_evidence_pct, extra_queries
+VERSION = "0.7.9"  # 2026-12-11: assemble_escalation_context token_budget="auto"
 
 # Steg 141: vad en agent behöver veta om VAR datan finns och VEM som
 # rör den, på det ställe den läser först. EN källa: gatewayen, upptäckts-
@@ -480,10 +480,15 @@ VERKTYG = [
                 "query": {"type": "string",
                           "description": "The question to answer."},
                 "token_budget": {
-                    "type": "integer", "default": 150000,
+                    "type": ["integer", "string"], "default": 150000,
                     "description": (
                         "Ceiling for 'context'. The default is what the "
-                        "method was measured with."),
+                        "method was measured with. \"auto\": 32 000 tokens "
+                        "for questions with no sign of counting, comparing, "
+                        "time or several things, the default otherwise "
+                        "(measured: 235 against 236 correct of 249 "
+                        "LongMemEval questions, 32 % fewer tokens). The "
+                        "response shows the choice in 'budget_choice'."),
                 },
                 "utelamnat_tokens": {
                     "type": "integer", "default": 60000,
