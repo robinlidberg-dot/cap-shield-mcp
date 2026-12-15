@@ -182,7 +182,7 @@ Retrieve the memory entries that answer a question, within a token budget. REQUI
 
 ### `assemble_escalation_context` · *requires a key*
 
-Retrieve a WIDE context for a question your model could not answer from assemble_context. REQUIRES A KEY (or a sandbox_key from start_sandbox). Use it when assemble_context returned escalate_recommended=true, or when the answer depends on dates, counts or several sessions. This does not call a model itself. Returns 'context' (up to token_budget, default 150 000 tokens: lower it if your model's window is smaller), where each stored entry starts with a header '--- Session YYYY/MM/DD (Ddd) HH:MM ---' giving when it was stored, and 'utelamnat_kontext': lower-ranked entries that were left out, in the same format. Read those only if the answer is still missing from 'context'. Python users can pass the whole response to cap_escalate_helper.eskalera_om_behovs_v6().
+Retrieve a WIDE context for a question your model could not answer from assemble_context. REQUIRES A KEY (or a sandbox_key from start_sandbox). Use it when assemble_context returned escalate_recommended=true, or when the answer depends on dates, counts or several sessions. This does not call a model itself. Returns 'context' (up to token_budget, default 150 000 tokens: lower it if your model's window is smaller), where each stored entry starts with a header '--- Session YYYY/MM/DD (Ddd) HH:MM ---' giving when it was stored, and 'utelamnat_kontext': lower-ranked entries that were left out, in the same format. Read those only if the answer is still missing from 'context'. Python users can pass the whole response to cap_escalate_helper.answer_question().
 
 ### `start_sandbox` · *no account*
 
@@ -234,15 +234,15 @@ export OPENAI_API_KEY=...
 
 ```python
 from cap_shield import CapShield
-from cap_escalate_helper import eskalera_om_behovs_v6
+from cap_escalate_helper import answer_question
 
 cap = CapShield(api_key="cap_live_...")
-fraga = "Which bike did I fix last weekend?"
-ctx = cap.escalation_context("support", fraga)
-svar = eskalera_om_behovs_v6(ctx, fraga, modell="openai",      # or "anthropic"
-                             modell_namn="gpt-6-luna",
-                             dagens_datum="2026/11/16")       # when the question is asked
-print(svar["svar"])
+question = "Which bike did I fix last weekend?"
+ctx = cap.escalation_context("support", question)
+result = answer_question(ctx, question, provider="openai",    # or "anthropic"
+                         model="gpt-6-luna",
+                         today="2026/11/16")                  # when the question is asked
+print(result["answer"])
 ```
 
 Over MCP, call `assemble_escalation_context` and let your own model read

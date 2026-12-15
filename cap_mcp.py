@@ -48,7 +48,7 @@ from typing import Any
 
 BAS = os.environ.get("CAP_SHIELD_URL", "https://cap-shield-robin.fly.dev")
 PROTOKOLL = "2024-11-05"
-VERSION = "0.7.9"  # 2026-12-11: assemble_escalation_context token_budget="auto"
+VERSION = "0.7.10"  # 2026-12-15: remember created_at
 
 # Steg 141: vad en agent behöver veta om VAR datan finns och VEM som
 # rör den, på det ställe den läser först. EN källa: gatewayen, upptäckts-
@@ -206,6 +206,13 @@ VERKTYG = [
                         "e.g. the question a reply answers. Used only to "
                         "find the entry later; the stored text is unchanged."),
                 },
+                "created_at": {
+                    "type": "string",
+                    "description": (
+                        "Optional. When it was said, ISO 8601 (2026-12-03 or "
+                        "2026-12-03T10:15:00Z). Defaults to now. Gives the "
+                        "right dates when you import an older history."),
+                },
             },
             "required": ["namespace", "text"],
         },
@@ -239,6 +246,11 @@ VERKTYG = [
                                     "Omit for a generated one.")},
                             "ttl_days": {"type": "integer"},
                             "context": {"type": "string"},
+                            "created_at": {
+                                "type": "string",
+                                "description": (
+                                    "Optional. When it was said, ISO 8601. "
+                                    "Defaults to now.")},
                         },
                         "required": ["text"],
                     },
@@ -471,7 +483,7 @@ VERKTYG = [
             "entries that were left out, in the same format. Read those "
             "only if the answer is still missing from 'context'. Python "
             "users can pass the whole response to "
-            "cap_escalate_helper.eskalera_om_behovs_v6()."
+            "cap_escalate_helper.answer_question()."
         ),
         "inputSchema": {
             "type": "object",
@@ -984,6 +996,8 @@ def kor_verktyg(namn: str, arg: dict) -> dict:
             kropp["ttl_days"] = arg["ttl_days"]
         if arg.get("context"):                               # steg 172b
             kropp["context"] = arg["context"]
+        if arg.get("created_at"):                            # steg 216
+            kropp["created_at"] = arg["created_at"]
         return _anrop("/api/v1/memory/put", kropp)
 
     if namn == "list_memories":
@@ -1013,6 +1027,8 @@ def kor_verktyg(namn: str, arg: dict) -> dict:
                 post["ttl_days"] = p["ttl_days"]
             if p.get("context"):                             # steg 172b
                 post["context"] = p["context"]
+            if p.get("created_at"):                          # steg 216
+                post["created_at"] = p["created_at"]
             poster.append(post)
         kropp = {"namespace": arg["namespace"], "items": poster}
         if arg.get("conversation"):

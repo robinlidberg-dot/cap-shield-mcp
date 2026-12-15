@@ -2735,6 +2735,26 @@ def eskalera_om_behovs_v6(*args, **kwargs) -> dict:
     return res
 
 
+def answer_question(context: dict, question: str, *, provider: str = "openai",
+                    model: str | None = None, today: str | None = None) -> dict:
+    """Answer a question from an escalation context with YOUR model (steg 216).
+
+    The English entry point to eskalera_om_behovs_v6(), which it calls:
+    context is the response from CapShield.escalation_context() or the
+    assemble_escalation_context tool, provider is "openai" or "anthropic"
+    (key from OPENAI_API_KEY / ANTHROPIC_API_KEY), model the model name,
+    today the date the question is asked (YYYY/MM/DD), so that relative
+    times can be resolved. Returns the same dict, plus "answer" and "path"
+    (the same values as "svar" and "vag")."""
+    res = eskalera_om_behovs_v6(context, question, modell=provider,
+                                dagens_datum=today, modell_namn=model)
+    if isinstance(res, dict):
+        res = dict(res)
+        res.setdefault("answer", res.get("svar"))
+        res.setdefault("path", res.get("vag"))
+    return res
+
+
 def eskalera_fran_minne(minne, namespace: str, fraga: str,
                         modell: str = "claude", dagens_datum=None,
                         modell_namn: str | None = None,
