@@ -30,7 +30,7 @@ Beroenden (installeras separat — detta är en kundsidig/testsidig
 hjälpfil, inte en del av CAP-Shield-servern, och ska INTE läggas i
 requirements.txt):
     pip install anthropic          # för --modell claude
-    pip install openai             # för --modell gpt-5-mini
+    pip install openai             # för --modell gpt-5-mini (anropar gpt-6-luna)
 """
 
 from __future__ import annotations
@@ -89,7 +89,7 @@ def _prompt(cap_svar: dict, fraga: str) -> str:
     )
 
 
-def eskalera_claude(cap_svar: dict, fraga: str, modell: str = "claude-sonnet-4-5") -> str:
+def eskalera_claude(cap_svar: dict, fraga: str, modell: str = "claude-sonnet-5-5") -> str:
     """Anropar Anthropics API med kundens egen nyckel (ANTHROPIC_API_KEY).
     Kastar EscalationError vid fel — tystnar aldrig till ett gissat svar."""
     nyckel = os.environ.get("ANTHROPIC_API_KEY")
@@ -114,7 +114,7 @@ def eskalera_claude(cap_svar: dict, fraga: str, modell: str = "claude-sonnet-4-5
         raise EscalationError(f"Anthropic-anropet misslyckades: {e}") from e
 
 
-def eskalera_gpt5mini(cap_svar: dict, fraga: str, modell: str = "gpt-5-mini") -> str:
+def eskalera_gpt5mini(cap_svar: dict, fraga: str, modell: str = "gpt-6-luna") -> str:
     """Anropar OpenAIs API med kundens egen nyckel (OPENAI_API_KEY)."""
     nyckel = os.environ.get("OPENAI_API_KEY")
     if not nyckel:
@@ -671,7 +671,7 @@ def extrahera_svarsrad(raw_svar: str) -> str:
     return träffar[-1].strip() if träffar else raw_svar.strip()
 
 
-def eskalera_claude_v2(cap_svar: dict, fraga: str, modell: str = "claude-sonnet-4-5",
+def eskalera_claude_v2(cap_svar: dict, fraga: str, modell: str = "claude-sonnet-5-5",
                         dagens_datum: str | None = None) -> str:
     nyckel = os.environ.get("ANTHROPIC_API_KEY")
     if not nyckel:
@@ -695,7 +695,7 @@ def eskalera_claude_v2(cap_svar: dict, fraga: str, modell: str = "claude-sonnet-
         raise EscalationError(f"Anthropic-anropet misslyckades: {e}") from e
 
 
-def eskalera_gpt5mini_v2(cap_svar: dict, fraga: str, modell: str = "gpt-5-mini",
+def eskalera_gpt5mini_v2(cap_svar: dict, fraga: str, modell: str = "gpt-6-luna",
                           dagens_datum: str | None = None) -> str:
     nyckel = os.environ.get("OPENAI_API_KEY")
     if not nyckel:
@@ -1121,7 +1121,9 @@ def _prompt_verifiering_v3(fraga: str, kandidater: str, forsta_svar_ra: str) -> 
     )
 
 
-_DEFAULT_MODELLNAMN_V3 = {"claude": "claude-sonnet-4-5", "gpt-5-mini": "gpt-5-mini"}
+# Steg 225: gpt-5-mini stängdes 2026-12-11 och claude-sonnet-4-5
+# 2026-11-30. Nycklarna är vägnamn; värdena är modellerna som anropas.
+_DEFAULT_MODELLNAMN_V3 = {"claude": "claude-sonnet-5-5", "gpt-5-mini": "gpt-6-luna"}
 
 
 def eskalera_claude_v3(cap_svar: dict, fraga: str, modell_namn: str | None = None,
@@ -2864,7 +2866,7 @@ def _prompt_reduktion(cap_svar: dict, fraga: str,
 
 def eskalera_reduktion_claude(cap_svar: dict, fraga: str,
                                target_tokens: int | None = None,
-                               modell: str = "claude-sonnet-4-5") -> str:
+                               modell: str = "claude-sonnet-5-5") -> str:
     """Kör ett frågemedvetet reduktionssteg med kundens egen Anthropic-
     nyckel, på reduction_escalation_source_text (den OKOMPRIMERADE
     källtexten — se sektionens docstring ovan).
@@ -2907,7 +2909,7 @@ def eskalera_reduktion_claude(cap_svar: dict, fraga: str,
 
 def eskalera_reduktion_gpt5mini(cap_svar: dict, fraga: str,
                                  target_tokens: int | None = None,
-                                 modell: str = "gpt-5-mini") -> str:
+                                 modell: str = "gpt-6-luna") -> str:
     """Som eskalera_reduktion_claude men med OpenAIs API — samma
     kontroll mot saknad källtext, samma motivering."""
     if not cap_svar.get("reduction_escalation_source_text"):

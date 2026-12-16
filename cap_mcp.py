@@ -174,7 +174,8 @@ VERKTYG = [
     {
         "name": "remember",
         "description": (
-            "Store a memory entry for later retrieval. REQUIRES A KEY. "
+            "Use when something should be remembered for later: stores "
+            "one memory entry. REQUIRES A KEY. "
             "This does not call any language model — it stores text in an "
             "isolated per-tenant archive. Use assemble_context to get "
             "relevant entries back."
@@ -220,7 +221,8 @@ VERKTYG = [
     {
         "name": "remember_batch",
         "description": (
-            "Store up to 100 memory entries in ONE call. REQUIRES A KEY. "
+            "Use when several things should be remembered at once: stores "
+            "up to 100 memory entries in ONE call. REQUIRES A KEY. "
             "Counts as one call against the rate limit and one packet per "
             "entry against the monthly quota, so prefer it over many "
             "remember calls. All or nothing: duplicate ids or a blocked "
@@ -514,7 +516,8 @@ VERKTYG = [
     {
         "name": "start_sandbox",
         "description": (
-            "Try memory WITHOUT an account. Returns a temporary "
+            "Only for TRYING memory without an account. Not needed when a "
+            "key is configured, and not for real data. Returns a temporary "
             "sandbox_key; pass it as the sandbox_key argument to remember, "
             "remember_batch, assemble_context, list_memories, "
             "update_memory or forget. Everything is deleted after 24 hours. "
@@ -692,7 +695,8 @@ for _v in VERKTYG:
                             "for trying without an account.")}
         _v["description"] = _v["description"].replace(
             "REQUIRES A KEY.",
-            "REQUIRES A KEY (or a sandbox_key from start_sandbox).", 1)
+            "REQUIRES A KEY, normally already configured. Without one, "
+            "a sandbox_key from start_sandbox works for trying.", 1)
 
 # ----------------------------------------------------------------------
 # Steg 132: outputSchema för verktygen vars svar agenten läser fält ur.
@@ -1112,6 +1116,34 @@ def kor_verktyg(namn: str, arg: dict) -> dict:
 # ----------------------------------------------------------------------
 # JSON-RPC över stdio
 # ----------------------------------------------------------------------
+KVITTO_VERKTYG = ("assemble_context", "assemble_escalation_context")
+
+
+def _tal(n) -> str:
+    return f"{int(round(n)):,}".replace(",", " ")
+
+
+def kvittorad(namn: str, resultat) -> str | None:
+    """Steg 223: en rad om vad urvalet sparade, räknad ur svarets egna fält.
+
+    Ingen rad när något fält saknas: hellre tyst än ett påstående som
+    inte går att härleda ur svaret."""
+    if namn not in KVITTO_VERKTYG or not isinstance(resultat, dict):
+        return None
+    bas = resultat.get("baseline_tokens")
+    skickat = resultat.get("tokens_used_est")
+    if (not isinstance(bas, (int, float)) or not isinstance(skickat, (int, float))
+            or bas <= 0 or skickat < 0):
+        return None
+    if skickat >= bas:
+        return (f"CAP-Shield receipt: the whole history ({_tal(bas)} tokens) "
+                "fit, so nothing was left out.")
+    pct = round((1 - skickat / bas) * 100)
+    return (f"CAP-Shield receipt: sent {_tal(skickat)} of {_tal(bas)} tokens "
+            f"in this namespace ({pct} % fewer). From tokens_used_est and "
+            "baseline_tokens above.")
+
+
 def hantera(begaran: dict) -> dict | None:
     """Ett meddelande in, ett svar ut. None för notifieringar."""
     metod = begaran.get("method", "")
@@ -1150,6 +1182,9 @@ def hantera(begaran: dict) -> dict | None:
         if (not fel and isinstance(resultat, dict)
                 and p.get("name") in UTSCHEMAN):
             ut["structuredContent"] = resultat
+        kvitto = None if fel else kvittorad(p.get("name", ""), resultat)
+        if kvitto:                                         # steg 223
+            ut["content"].append({"type": "text", "text": kvitto})
         return _svar(rid, ut)
 
     if rid is None:
