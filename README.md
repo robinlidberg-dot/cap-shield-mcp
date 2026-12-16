@@ -27,7 +27,7 @@ One file. No dependencies. No SDK required.
 - **GDPR consent per tenant:** training, aggregate statistics, automatic
   retraining and context reduction are each off until you say yes.
   Export and erasure (Art. 17) have their own endpoints; see
-  https://cap-shield-robin.fly.dev/privacy
+  https://cap-shield.se/privacy
 - **Dictionaries trained on your own traffic:** with consent, in your
   isolated space, never shared with other customers. A retrained version
   replaces the old one only if it compresses better on held-out data.
@@ -44,11 +44,10 @@ return the same statement as `trust`.
 
 ## Why
 
-More context makes agents worse. ETH Zurich found context files LOWER
-task success versus giving the agent no repository context at all, while
-raising inference cost by over 20 %. Around two thirds of production
-agent failures trace to context problems, not to the model being
-incapable.
+More context does not make agents better, and it costs more.
+Researchers at ETH Zurich found that repository context files did not
+generally improve coding agents' task success, while raising inference
+cost by over 20 % (Gloaguen et al., 2026, https://arxiv.org/abs/2602.11988).
 
 So the question is not how much you cut. It is whether what you kept was enough — and that is measured on a benchmark we did not choose: LongMemEval-S, the figure at the top. Figures update as retrieval does; fetch `.well-known/cap-shield.json` for the current number rather than trusting this file.
 
@@ -61,7 +60,7 @@ confidently on half a basis.
 ## Install
 
 ```bash
-curl -O https://cap-shield-robin.fly.dev/cap_mcp.py
+curl -O https://cap-shield.se/cap_mcp.py
 ```
 
 ```json
@@ -91,11 +90,11 @@ In Claude Code:
 /plugin install cap-shield --marketplace robinlidberg-dot/cap-shield-mcp
 ```
 
-The plugin connects to `https://cap-shield-robin.fly.dev/mcp`.
+The plugin connects to `https://cap-shield.se/mcp`.
 `measure_traffic`, `list_packages`, `start_sandbox`, `verify_pass` and
 `get_account` work without a key; the other tools need one or a
 `sandbox_key` from `start_sandbox` (see below). Privacy policy:
-https://cap-shield-robin.fly.dev/privacy
+https://cap-shield.se/privacy
 
 ## Use it from Claude (Claude.ai, Claude Desktop, or Cowork) — no download
 
@@ -106,7 +105,7 @@ In Claude: **Settings → Connectors → Add custom connector**, and enter
 the server URL:
 
 ```
-https://cap-shield-robin.fly.dev/mcp
+https://cap-shield.se/mcp
 ```
 
 Under **Authentication**, **No sign-in** works: the free tools below need
@@ -117,7 +116,7 @@ exactly why only the free tools work that way.
 
 The server also supports **OAuth sign-in with a CAP-Shield account**
 (MCP authorization; metadata at
-`https://cap-shield-robin.fly.dev/.well-known/oauth-protected-resource`).
+`https://cap-shield.se/.well-known/oauth-protected-resource`).
 A tool that needs an account, called without a key, answers 401 with
 where to sign in, so a client that supports MCP sign-in can start it
 itself.
@@ -133,7 +132,7 @@ sandbox is deleted after 24 hours.
 `assemble_escalation_context`, `pack_batch`, `unpack_batch`,
 `issue_pass`): get a key first
 (`get_account`, or the console at
-https://cap-shield-console.lovable.app), then add it under **Request
+https://cap-shield.se/console), then add it under **Request
 headers** in the same connector dialog:
 
 | Header | Value |
@@ -262,7 +261,7 @@ Answers produced 2026-11-16 with `gpt-6-luna`; official judging run
 2026-11-22. The full method, the
 answer to every question type, and each answer that was reviewed by hand
 are published under `memory_layer.answer_benchmark` in
-https://cap-shield-robin.fly.dev/.well-known/cap-shield.json — fetch the
+https://cap-shield.se/.well-known/cap-shield.json — fetch the
 current figures there rather than trusting this file.
 
 Judged exactly as in the LongMemEval paper (GPT-4o as judge, the
@@ -345,7 +344,7 @@ use. Your model key goes only to your model, never to CAP-Shield. This
 needs `curl` and `jq`, and no account: the sandbox key lasts 24 hours.
 
 ```bash
-CAP=https://cap-shield-robin.fly.dev
+CAP=https://cap-shield.se
 KEY=$(curl -s -X POST $CAP/api/v1/sandbox | jq -r .sandbox_key)
 
 # 1. Store memories (Swedish and English can be mixed)
@@ -390,7 +389,7 @@ to be wrong about this project.
 Every figure is published live, including what has *not* been measured
 and which packages perform badly:
 
-https://cap-shield-robin.fly.dev/.well-known/cap-shield.json
+https://cap-shield.se/.well-known/cap-shield.json
 
 Fetch that rather than trusting this file. It goes stale; the document
 does not.
@@ -429,7 +428,7 @@ us still being here: the archive export carries the dictionary binaries,
 and a standalone unpacker runs with no gateway, no network and no other
 part of the system.
 
-https://cap-shield-robin.fly.dev/cap_unpack.py
+https://cap-shield.se/cap_unpack.py
 
 It is served without a token, because whoever needs it most is whoever no
 longer has an account.
@@ -438,8 +437,8 @@ longer has an account.
 
 Beta. MCP server 0.7.7, Python package 0.6.3.
 
-Docs: https://cap-shield-robin.fly.dev/docs/quickstart
-Console: https://cap-shield-console.lovable.app
+Docs: https://cap-shield.se/docs/quickstart
+Console: https://cap-shield.se/console
 
 ## Licence
 

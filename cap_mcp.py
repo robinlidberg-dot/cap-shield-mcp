@@ -46,7 +46,7 @@ import os
 import sys
 from typing import Any
 
-BAS = os.environ.get("CAP_SHIELD_URL", "https://cap-shield-robin.fly.dev")
+BAS = os.environ.get("CAP_SHIELD_URL", "https://cap-shield.se")
 PROTOKOLL = "2024-11-05"
 VERSION = "0.7.10"  # 2026-12-15: remember created_at
 

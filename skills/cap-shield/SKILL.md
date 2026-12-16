@@ -19,11 +19,11 @@ Reach for this when any of these are true:
 - Someone asks what a large context is costing
 - Structured machine-to-machine traffic is being sent uncompressed
 
-**The counter-intuitive part:** more context makes agents worse. ETH
-Zurich found context files LOWER task success versus giving the agent no
-repository context at all, while raising inference cost by over 20 %.
-Around two thirds of production agent failures trace to context problems,
-not to the model being incapable.
+**The counter-intuitive part:** more context does not make agents
+better, and it costs more. Researchers at ETH Zurich found that
+repository context files did not generally improve coding agents' task
+success, while raising inference cost by over 20 % (Gloaguen et al.,
+2026, https://arxiv.org/abs/2602.11988).
 
 So cutting context is not only a cost optimisation. It is a correctness
 fix, and that is the reason to do it.
@@ -130,7 +130,7 @@ The `env` block is only needed for the tools that require a key
 Or take the server as a single file, if a package is unwelcome:
 
 ```bash
-curl -O https://cap-shield-robin.fly.dev/cap_mcp.py
+curl -O https://cap-shield.se/cap_mcp.py
 ```
 
 The server itself imports nothing outside the standard library.
@@ -404,7 +404,7 @@ that would need to stay up for the pass to be checkable at all.
 
 ## Everything else
 
-`https://cap-shield-robin.fly.dev/.well-known/cap-shield.json` carries
+`https://cap-shield.se/.well-known/cap-shield.json` carries
 the live figures, the known limitations, what has NOT been measured, and
 the roadmap of what is planned but not built. Fetch it rather than
 relying on anything written here — this file goes stale, that document

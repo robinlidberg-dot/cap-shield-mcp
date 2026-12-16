@@ -1,13 +1,13 @@
 {
   "name": "cap-shield",
-  "version": "0.7.7",
+  "version": "0.7.8",
   "description": "Memory selection, compression and signed agent passes for AI agents. Measured, not claimed.",
   "icon": ".claude-plugin/icon.png",
   "author": {
     "name": "Robin Lidberg",
     "url": "https://github.com/robinlidberg-dot"
   },
-  "homepage": "https://cap-shield-robin.fly.dev",
+  "homepage": "https://cap-shield.se",
   "repository": "https://github.com/robinlidberg-dot/cap-shield-mcp",
   "license": "MIT",
   "keywords": [
@@ -19,11 +19,11 @@
     "agents",
     "mcp"
   ],
-  "privacyPolicyUrl": "https://cap-shield-robin.fly.dev/privacy",
+  "privacyPolicyUrl": "https://cap-shield.se/privacy",
   "mcpServers": {
     "cap-shield": {
       "type": "http",
-      "url": "https://cap-shield-robin.fly.dev/mcp"
+      "url": "https://cap-shield.se/mcp"
     }
   }
 }
