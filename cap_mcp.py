@@ -1160,6 +1160,10 @@ def hantera(begaran: dict) -> dict | None:
     if metod == "notifications/initialized":
         return None          # notifiering, inget svar
 
+    if metod == "ping":
+        # Steg 232: revisionerna före 2026-07-28 kräver ett tomt svar.
+        return _svar(rid, {})
+
     if metod == "tools/list":
         return _svar(rid, {"tools": VERKTYG})
 

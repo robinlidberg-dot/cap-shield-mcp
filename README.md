@@ -154,6 +154,11 @@ print(claims["cap_acts_for"], claims.get("cap_scope"))
 The issuer stays `https://cap-shield-robin.fly.dev`, so that passes already
 issued stay valid after the move to cap-shield.se.
 
+A ready-made verifier that also checks scope, and refuses passes addressed
+to someone else: [cap_pass_verify_referens.py](cap_pass_verify_referens.py),
+also at https://cap-shield.se/cap_pass_verify_referens.py. It needs only
+`pyjwt[crypto]` and `requests`.
+
 ## All tools
 
 Fifteen tools. Four work with no account at all.
