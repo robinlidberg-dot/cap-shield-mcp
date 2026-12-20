@@ -105,6 +105,25 @@ count. Collection is silent and local; nothing is sent anywhere.
 
 ## The MCP server
 
+Clients that support remote MCP servers can connect directly, with nothing
+installed:
+
+```json
+{
+  "mcpServers": {
+    "cap-shield": {
+      "type": "http",
+      "url": "https://cap-shield.se/mcp"
+    }
+  }
+}
+```
+
+The tools that need a key take it as `Authorization: Bearer <key>`.
+The server speaks both the 2025 protocol revisions and 2026-07-28.
+
+Or run it locally:
+
 ```bash
 pip install cap-shield
 ```
@@ -233,6 +252,16 @@ encryption adds 23, 28 bytes per packet. On a 62-byte message that is
 almost half the packet.
 Batched, it is spread across the whole batch.
 
+**When packing would make a message larger, ask for it back unchanged.**
+Pass `never_larger: true` to `pack_batch` (or to `POST /api/v1/pack` and
+`/api/v1/pack-batch`). If the sealed packet would not be smaller than the
+raw text, the response has `sent_as_is: true`, the original text,
+`encrypted: false` and `packed_bytes_would_be`, instead of a packet. That
+text is NOT encrypted: use the flag only where sending plaintext is
+acceptable, and say so when you use it. Without the flag nothing changes.
+What it does to the published figures is in `list_packages`
+(`styckvis_never_larger_pct`, `skickade_som_de_ar`): quote it from there.
+
 **Whether batching is possible.** Some packages only work batched, and
 that is stated in the catalogue rather than hidden. If the agent cannot
 batch, use the individual figure and say so.
@@ -248,8 +277,11 @@ about the secret.
 own traffic is safe. Traffic where a second party controls part of the
 content is not.
 
-Optional padding (`padding=PADDING_STANDARD`) rounds to a 64-byte step
-and closes it, for under two bytes a message. **It is off by default** —
+Optional padding in the Python library (`padding=PADDING_STANDARD`)
+rounds to a 64-byte step and closes it, for under two bytes a message.
+The REST endpoint and the `pack_batch` tool have no padding today, so
+there, keeping to one trust boundary is the only protection.
+**Padding is off by default** —
 say so rather than let anyone assume it is on. If you batch across a
 trust boundary, turning padding on is not optional — it is the
 difference between the name Shield meaning something here and not.
@@ -310,6 +342,25 @@ multi-agent handoff needs, with no new tool: the manager writes into the
 namespace that belongs to the recipient, and each sub-agent only ever
 calls `assemble_context` against its own. This is the same isolation
 mechanism already used between tenants, one level down.
+
+## Memory gets harder to select from as it grows
+
+Measured on LongMemEval with histories from 50 to 500 sessions: the
+share of questions where all the evidence made it into the selected
+context fell steadily as the history grew. There was no size where it
+levelled off. Splitting one agent's memory into several namespaces
+that share one budget made it worse, not better, and routing each
+question to a single namespace picked the right one too rarely to help.
+
+What follows from that:
+
+- Use namespaces for isolation between roles, not to improve recall
+  within one agent's memory.
+- Keep the memory lean: when a fact changes, `update_memory` the old
+  entry; give decaying facts a `ttl_days`.
+- The weakest question types were those that span several sessions or
+  depend on dates. For those, go to `assemble_escalation_context`
+  rather than raising the budget of the normal selection.
 
 ## What the response tells you — use it
 
@@ -390,6 +441,18 @@ describing it — claiming more would be exactly the kind of unmeasured
 assertion this document argues against everywhere else. `scope` is
 optional and freeform; omit it and the pass looks exactly as it did
 before the field existed.
+
+**One claim can be checked: the domain.** An account can prove it
+controls a domain once, with a DNS TXT record
+(`_cap-shield.<domain>` = `cap-shield-verify=<code>`, set up via
+`POST /api/v1/pass/domains` and checked with
+`POST /api/v1/pass/domains/verify`). `issue_pass` with
+`verified_domain` then adds a `cap_verification` claim
+(`level: "domain"`, `method: "dns_txt"`, `verified_at`). The record is
+checked again after 30 days. It proves control of the domain at that
+time, nothing about the person or company behind it: say exactly that.
+A recipient who requires it can reject passes without it
+(`require_verified_domain` in the reference verifier).
 
 **Request the pass right before the hand-off, not at the start of a
 workflow that includes a wait.** A pass issued before a human-approval
