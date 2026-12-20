@@ -575,6 +575,14 @@ VERKTYG = [
                         "Optional, freeform, NOT validated. Example: "
                         '{"can_read": "invoice_json", "max_budget_usd": 500}.'),
                 },
+                "verified_domain": {
+                    "type": "string",
+                    "description": (
+                        "Optional. A domain this account has proven it "
+                        "controls (DNS TXT, set up once via POST "
+                        "/api/v1/pass/domains). Adds cap_verification, the "
+                        "only claim CAP-Shield has actually checked."),
+                },
             },
             "required": ["acts_for"],
         },
@@ -640,6 +648,14 @@ VERKTYG = [
                 "agent_id": {
                     "type": "string",
                     "description": "Optional. A label for audit/metrics.",
+                },
+                "never_larger": {
+                    "type": "boolean", "default": False,
+                    "description": (
+                        "Optional. If the packet would not be smaller than "
+                        "the messages themselves, get the messages back "
+                        "unchanged and unencrypted (sent_as_is: true) "
+                        "instead of a packet."),
                 },
             },
             "required": ["texts"],
@@ -1102,6 +1118,8 @@ def kor_verktyg(namn: str, arg: dict) -> dict:
                  "dict_id": arg.get("dict_id", "finance")}
         if arg.get("agent_id"):
             kropp["agent_id"] = arg["agent_id"]
+        if arg.get("never_larger"):                          # steg 238
+            kropp["never_larger"] = True
         return _anrop("/api/v1/pack-batch", kropp)
 
     if namn == "unpack_batch":
