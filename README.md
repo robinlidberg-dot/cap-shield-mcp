@@ -132,6 +132,20 @@ holder of a CAP-Shield key made the claim at that time. It does not check
 that the claim is true, and there is no revocation list: the short lifetime
 is the limit.
 
+**Verified domain (optional).** One thing we do check: that the account
+controls a domain. Set it up once:
+
+1. `POST /api/v1/pass/domains` with `{"domain": "example.se"}` returns a
+   TXT record, `_cap-shield.example.se` with the value
+   `cap-shield-verify=<code>`.
+2. Add it at your DNS provider.
+3. `POST /api/v1/pass/domains/verify` with the same domain.
+
+After that, `issue_pass` with `verified_domain: "example.se"` adds
+`cap_verification` to the pass: `{"level": "domain", "domain": "example.se",
+"method": "dns_txt", "verified_at": ...}`. The record is checked again after
+30 days. `acts_for` and `scope` are still not checked; only the domain is.
+
 **Verifying is free, for anyone, in three ways:**
 
 1. The MCP tool `verify_pass`, with no key.
@@ -148,14 +162,16 @@ claims = jwt.decode(token, keys.get_signing_key_from_jwt(token).key,
                     algorithms=["ES256"],
                     issuer="https://cap-shield-robin.fly.dev",
                     audience="your-service-id")  # omit if the pass names none
-print(claims["cap_acts_for"], claims.get("cap_scope"))
+print(claims["cap_acts_for"], claims.get("cap_scope"),
+      claims.get("cap_verification"))   # None unless a domain was verified
 ```
 
 The issuer stays `https://cap-shield-robin.fly.dev`, so that passes already
 issued stay valid after the move to cap-shield.se.
 
-A ready-made verifier that also checks scope, and refuses passes addressed
-to someone else: [cap_pass_verify_referens.py](cap_pass_verify_referens.py),
+A ready-made verifier that also checks scope and, if you ask for it, a
+verified domain (`require_verified_domain="example.se"`), and refuses passes
+addressed to someone else: [cap_pass_verify_referens.py](cap_pass_verify_referens.py),
 also at https://cap-shield.se/cap_pass_verify_referens.py. It needs only
 `pyjwt[crypto]` and `requests`.
 
@@ -338,6 +354,18 @@ Packing one message at a time does not have this problem.
 **Portability:** dictionary versions are never deleted, and the export
 carries the dictionary binaries. A standalone unpacker runs with no
 gateway, no network and no account: https://cap-shield.se/cap_unpack.py
+
+## Try it on Glama
+
+[![robinlidberg-dot/cap-shield-mcp MCP server](https://glama.ai/mcp/servers/robinlidberg-dot/cap-shield-mcp/badges/score.svg)](https://glama.ai/mcp/servers/robinlidberg-dot/cap-shield-mcp)
+[![CAP-Shield MCP connector](https://glama.ai/mcp/connectors/io.github.robinlidberg-dot/cap-shield/badges/score.svg)](https://glama.ai/mcp/connectors/io.github.robinlidberg-dot/cap-shield)
+
+CAP-Shield is listed on Glama, both as a
+[server](https://glama.ai/mcp/servers/robinlidberg-dot/cap-shield-mcp) and
+as a [remote connector](https://glama.ai/mcp/connectors/io.github.robinlidberg-dot/cap-shield).
+There you can browse the tools, see their quality score and endpoint
+health, and try the server in the
+[MCP Inspector](https://glama.ai/mcp/inspector) before connecting it.
 
 ## Status
 
