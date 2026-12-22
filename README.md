@@ -230,6 +230,24 @@ npx skills add robinlidberg-dot/cap-shield-mcp
 The skill tells the agent when CAP-Shield helps, when it does not, and how
 to report the measured figures.
 
+**Cline:** add this to `cline_mcp_settings.json` (MCP Servers → Configure),
+then start a new task:
+
+```json
+{
+  "mcpServers": {
+    "cap-shield": {
+      "type": "streamableHttp",
+      "url": "https://cap-shield.se/mcp"
+    }
+  }
+}
+```
+
+Keep `"type": "streamableHttp"`: without it Cline assumes the older SSE
+transport, which this server does not offer. The same applies to any client
+that asks which transport to use.
+
 **Any MCP client that takes a remote server:** `https://cap-shield.se/mcp`.
 The free tools need nothing more. For the rest, add a request header:
 
