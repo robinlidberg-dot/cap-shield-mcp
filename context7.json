@@ -1,0 +1,14 @@
+{
+  "$schema": "https://context7.com/schema/context7.json",
+  "projectTitle": "CAP-Shield",
+  "description": "Memory selection, lossless compression and a verifiable agent pass for AI agents: a remote MCP server (https://cap-shield.se/mcp), a REST API and a Python SDK (pip install cap-shield). Selects the memory entries that answer a question within a token budget. Never calls a language model.",
+  "excludeFolders": ["skills"],
+  "rules": [
+    "Before stating what CAP-Shield saves, call measure_traffic (no account needed) on the real traffic and report what it returns, including how many messages came out larger.",
+    "Compression saves bytes on the wire; memory selection saves tokens in the model's context. Report them separately and never add them together.",
+    "Store many memories in one call with remember_batch instead of many remember calls.",
+    "When a stored fact changes, call update_memory on the old entry instead of storing a new one; find its id with list_memories.",
+    "For questions about dates, counts across sessions, or details that assemble_context did not return, call assemble_escalation_context.",
+    "Only batch messages that already share one trust boundary; do not mix text an outside party controls with secrets in one pack_batch call."
+  ]
+}

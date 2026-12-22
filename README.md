@@ -212,6 +212,24 @@ and left our tools alone for 18 of 18 tasks they did not fit.
 /plugin install cap-shield --marketplace robinlidberg-dot/cap-shield-mcp
 ```
 
+**Gemini CLI, as an extension** (server plus skill):
+
+```
+gemini extensions install https://github.com/robinlidberg-dot/cap-shield-mcp
+```
+
+The free tools and `start_sandbox` work at once. To use your own key, add
+the server to your Gemini settings with the `Authorization` header below.
+
+**Any agent that reads skills**, via [skills.sh](https://skills.sh):
+
+```
+npx skills add robinlidberg-dot/cap-shield-mcp
+```
+
+The skill tells the agent when CAP-Shield helps, when it does not, and how
+to report the measured figures.
+
 **Any MCP client that takes a remote server:** `https://cap-shield.se/mcp`.
 The free tools need nothing more. For the rest, add a request header:
 
