@@ -48,7 +48,7 @@ from typing import Any
 
 BAS = os.environ.get("CAP_SHIELD_URL", "https://cap-shield.se")
 PROTOKOLL = "2024-11-05"
-VERSION = "0.7.10"  # 2026-12-15: remember created_at
+VERSION = "0.7.11"  # 2026-12-25: api_key-argumentet (steg 255)
 
 # Steg 141: vad en agent behöver veta om VAR datan finns och VEM som
 # rör den, på det ställe den läser först. EN källa: gatewayen, upptäckts-
@@ -531,8 +531,12 @@ VERKTYG = [
         "description": (
             "Get an account and an API key. Requires an email address. "
             "The key is returned ONCE and cannot be shown again — store it "
-            "immediately. Beta quotas are low by design; they are hard "
-            "stops, never overage billing."
+            "immediately. To use it in THIS session, pass it as the "
+            "api_key argument to the tools that need a key (an agent "
+            "usually cannot change its own connection headers). For later "
+            "sessions, tell the user to add it to the MCP client settings "
+            "as the header 'Authorization: Bearer <key>'. Beta quotas are "
+            "low by design; they are hard stops, never overage billing."
         ),
         "inputSchema": {
             "type": "object",
@@ -703,7 +707,24 @@ VERKTYG = [
 SANDLADA_VERKTYG = ("remember", "remember_batch", "assemble_context",
                     "assemble_escalation_context", "list_memories",
                     "update_memory", "forget")
+# Steg 255: api_key på ALLA verktyg som kräver nyckel. En agent kan sällan
+# ändra sin egen anslutnings Authorization-huvud, så en nyckel från
+# get_account (eller konsolen) måste kunna följa med som argument.
+NYCKEL_VERKTYG = SANDLADA_VERKTYG + ("issue_pass", "pack_batch",
+                                     "unpack_batch")
+API_KEY_SCHEMA = {
+    "type": "string",
+    "description": (
+        "Optional. Your CAP-Shield API key (cap_live_...), from "
+        "get_account or the console. Use it when the key is not already "
+        "configured in the MCP client, for example right after "
+        "get_account. A key passed here is visible in the conversation; "
+        "for regular use, configure it as the header "
+        "'Authorization: Bearer <key>' instead.")}
 for _v in VERKTYG:
+    if _v["name"] in NYCKEL_VERKTYG:
+        _v["inputSchema"].setdefault("properties", {})["api_key"] = dict(
+            API_KEY_SCHEMA)
     if _v["name"] in SANDLADA_VERKTYG:
         _v["inputSchema"].setdefault("properties", {})["sandbox_key"] = {
             "type": "string",
@@ -712,7 +733,13 @@ for _v in VERKTYG:
         _v["description"] = _v["description"].replace(
             "REQUIRES A KEY.",
             "REQUIRES A KEY, normally already configured. Without one, "
-            "a sandbox_key from start_sandbox works for trying.", 1)
+            "pass your key as api_key, or a sandbox_key from start_sandbox "
+            "for trying.", 1)
+    elif _v["name"] in NYCKEL_VERKTYG:
+        _v["description"] = _v["description"].replace(
+            "REQUIRES A KEY.",
+            "REQUIRES A KEY, normally already configured. Without one, "
+            "pass your key as api_key.", 1)
 
 # ----------------------------------------------------------------------
 # Steg 132: outputSchema för verktygen vars svar agenten läser fält ur.
@@ -939,8 +966,10 @@ def _anrop(vag: str, kropp: dict | None = None, metod: str = "POST",
 
     if kraver_nyckel and not n:
         return {"error": (
-            "No API key. Set CAP_SHIELD_API_KEY in the server's env, "
-            "or call get_account to obtain one. To try memory without "
+            "No API key. If you already have one (from get_account or the "
+            "console), pass it as the api_key argument. Otherwise set "
+            "CAP_SHIELD_API_KEY in the server's env, or call get_account "
+            "to obtain one. To try memory without "
             "an account, call start_sandbox and pass the returned "
             "sandbox_key to this tool. measure_traffic, list_packages, "
             "start_sandbox and verify_pass work without a key.")}
@@ -982,9 +1011,12 @@ _SANDLADA = contextvars.ContextVar("cap_sandbox_key", default=None)
 def kor_verktyg(namn: str, arg: dict) -> dict:
     # Steg 129: plocka ut sandbox_key och låt den gälla för anropet.
     # Samma funktion anropas igen utan argumentet, med nyckeln satt.
-    if isinstance(arg, dict) and arg.get("sandbox_key"):
+    # Steg 255: api_key (en riktig nyckel) går före sandbox_key.
+    if isinstance(arg, dict) and (arg.get("api_key") or arg.get("sandbox_key")):
         arg = dict(arg)
-        t = _SANDLADA.set(str(arg.pop("sandbox_key")).strip())
+        ny = arg.pop("api_key", None) or arg.get("sandbox_key")
+        arg.pop("sandbox_key", None)
+        t = _SANDLADA.set(str(ny).strip())
         try:
             return kor_verktyg(namn, arg)
         finally:
@@ -1095,7 +1127,20 @@ def kor_verktyg(namn: str, arg: dict) -> dict:
         kropp = {"email": arg["email"]}
         if arg.get("traffic"):
             kropp["traffic"] = arg["traffic"]
-        return _anrop("/api/v1/beta-signup", kropp, kraver_nyckel=False)
+        svar = _anrop("/api/v1/beta-signup", kropp, kraver_nyckel=False)
+        if isinstance(svar, dict) and svar.get("key"):            # steg 255
+            svar["use_in_this_session"] = {
+                "now": ("Pass the key as the api_key argument to the tools "
+                        "that need one (remember, assemble_context, "
+                        "issue_pass, pack_batch, ...). Most MCP clients do "
+                        "not let an agent change its own connection "
+                        "headers, so this is how to use it right away."),
+                "later": ("Ask the user to add the key to the MCP client "
+                          "settings as the header "
+                          "'Authorization: Bearer <key>', so it does not have "
+                          "to be passed in every call."),
+                "save_it": "The key is shown only once. Store it now."}
+        return svar
 
     if namn == "verify_pass":
         kropp = {"pass": arg["pass"]}

@@ -255,7 +255,9 @@ The free tools need nothing more. For the rest, add a request header:
 |---|---|
 | `Authorization` | `Bearer YOUR_KEY` |
 
-The `Bearer ` prefix is required. OAuth sign-in with a CAP-Shield account is
+The `Bearer ` prefix is required. An agent that gets its key in the middle
+of a session (from `get_account`) and cannot change its own headers can pass
+it as the `api_key` argument to the tools that need one instead. OAuth sign-in with a CAP-Shield account is
 also supported (metadata at `/.well-known/oauth-protected-resource`): a
 tool that needs an account, called without a key, answers 401 with where
 to sign in.

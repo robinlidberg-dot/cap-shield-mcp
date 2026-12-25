@@ -120,6 +120,10 @@ installed:
 ```
 
 The tools that need a key take it as `Authorization: Bearer <key>`.
+An agent can rarely change its own connection headers, so a key it got
+mid-session (from `get_account`, or one the user pastes) can instead be
+passed as the `api_key` argument to those tools. It is then visible in the
+conversation; for regular use, put it in the client's header settings.
 The server speaks both the 2025 protocol revisions and 2026-07-28.
 
 Or run it locally:
