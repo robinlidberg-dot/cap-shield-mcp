@@ -63,8 +63,10 @@ print_measurement(measure(
 ))
 ```
 
-No account, no key, nothing stored. The text is compressed in memory, the
-numbers are computed, and everything is discarded. With 20 or more
+No account, no key, and your text is never stored: it is compressed in
+memory, the numbers are computed, and the text is discarded. Only
+anonymous result numbers are kept (package, rough size and format,
+savings), with no text and no IP address. With 20 or more
 messages a temporary dictionary is trained in memory on half of them, to
 measure the other half, and discarded with the rest.
 
