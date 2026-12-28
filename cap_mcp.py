@@ -516,13 +516,10 @@ VERKTYG = [
                     "default": "sessions",
                     "description": (
                         "\"turns\": build the context from individual "
-                        "turns, the user's own first, under each entry's "
-                        "dated header (default budget 16 000 tokens). "
-                        "Measured on LongMemEval-S: 94.4 % correct at about "
-                        "13 300 tokens on 251 held-out questions, against "
-                        "84.2 % for whole sessions at the same budget. "
-                        "Best when entries are chat transcripts with "
-                        "'User:' / 'Assistant:' lines."),
+                        "turns instead of whole stored entries, under each "
+                        "entry's dated header (default budget 16 000 "
+                        "tokens). Best when entries are chat transcripts "
+                        "('User:' / 'Assistant:' lines or named speakers)."),
                 },
             },
             "required": ["namespace", "query"],
