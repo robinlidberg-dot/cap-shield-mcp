@@ -512,14 +512,16 @@ VERKTYG = [
                         "Ceiling for 'utelamnat_kontext'. 0 = none."),
                 },
                 "selection": {
-                    "type": "string", "enum": ["sessions", "turns"],
+                    "type": "string", "enum": ["sessions", "turns", "auto"],
                     "default": "sessions",
                     "description": (
                         "\"turns\": build the context from individual "
                         "turns instead of whole stored entries, under each "
                         "entry's dated header (default budget 16 000 "
                         "tokens). Best when entries are chat transcripts "
-                        "('User:' / 'Assistant:' lines or named speakers)."),
+                        "('User:' / 'Assistant:' lines or named speakers). "
+                        "\"auto\": everything when the stored history is "
+                        "short, turns when it is long."),
                 },
             },
             "required": ["namespace", "query"],

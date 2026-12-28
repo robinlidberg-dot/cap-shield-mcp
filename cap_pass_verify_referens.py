@@ -128,6 +128,9 @@ class VerifiedPass:
     claims: dict
     acts_for: str
     scope: dict | None
+    # The one claim CAP-Shield checked: the key holder controlled
+    # `domain` via a DNS TXT record at `verified_at`. None if absent.
+    verification: dict | None = None
 
 
 def verify_pass(
@@ -138,6 +141,7 @@ def verify_pass(
     required_scope_key: str | None = None,
     required_scope_value=None,
     expected_issuer: str = ISSUER,
+    require_verified_domain: str | None = None,
 ) -> VerifiedPass:
     """Verify a CAP-Shield Pass. Raises PassVerificationError on any
     failure — signature, expiry, audience, or scope. Returns the
@@ -213,10 +217,20 @@ def verify_pass(
                 "authority for this specific action"
             )
 
+    verification = claims.get("cap_verification")
+    if require_verified_domain is not None:
+        domain = (verification or {}).get("domain")
+        if domain != require_verified_domain.strip().lower().rstrip("."):
+            raise PassVerificationError(
+                f"Pass carries no verified domain {require_verified_domain!r}"
+                + (f" (it has {domain!r})" if domain else "")
+                + " — the owner has not proven control of it")
+
     return VerifiedPass(
         claims=claims,
         acts_for=claims["cap_acts_for"],
         scope=scope,
+        verification=verification,
     )
 
 
