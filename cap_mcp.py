@@ -511,6 +511,19 @@ VERKTYG = [
                     "description": (
                         "Ceiling for 'utelamnat_kontext'. 0 = none."),
                 },
+                "selection": {
+                    "type": "string", "enum": ["sessions", "turns"],
+                    "default": "sessions",
+                    "description": (
+                        "\"turns\": build the context from individual "
+                        "turns, the user's own first, under each entry's "
+                        "dated header (default budget 16 000 tokens). "
+                        "Measured on LongMemEval-S: 94.4 % correct at about "
+                        "13 300 tokens on 251 held-out questions, against "
+                        "84.2 % for whole sessions at the same budget. "
+                        "Best when entries are chat transcripts with "
+                        "'User:' / 'Assistant:' lines."),
+                },
             },
             "required": ["namespace", "query"],
         },
@@ -1123,6 +1136,8 @@ def kor_verktyg(namn: str, arg: dict) -> dict:
             kropp["token_budget"] = arg["token_budget"]
         if arg.get("utelamnat_tokens") is not None:
             kropp["utelamnat_tokens"] = arg["utelamnat_tokens"]
+        if arg.get("selection"):
+            kropp["selection"] = arg["selection"]
         return _anrop("/api/v1/memory/assemble-escalation", kropp)
 
     if namn == "get_account":
