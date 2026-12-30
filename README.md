@@ -80,10 +80,11 @@ trusting this file):
 | What | Result | Data |
 |---|---|---|
 | Finds the sessions that hold the answer | **97.3 %** of them in the top 10 (word matching alone: 92.7 %); all of them for 94 % of questions | LongMemEval-S, 500 questions |
-| Right answer, your model reading the context | **481 of 500 (96.2 %)**, judged as in the LongMemEval paper | LongMemEval-S |
-| Right answer on questions never used in development | **653 of 702 (93.0 %)** with the judge Mem0 publishes | LoCoMo, sealed questions |
-| Smaller context, same accuracy | `token_budget="auto"`: **32 % fewer tokens**, 235 against 236 correct | LongMemEval-S, 249 questions |
-| Energy for the model to read the context | **93.6 % less**, all evidence included for 90 % of questions | 50 questions, RTX 4070 |
+| Right answer, your model reading the context | **481 of 500 (96.2 %)**, judged as in the LongMemEval paper; 98.6 % after review of disputed answer keys | LongMemEval-S |
+| Right answer on questions never used in development | **653 of 702 (93.0 %)** with the judge Mem0 publishes, 0.6 points under the about 93.6 % a perfect system can reach (part of LoCoMo's answer key is wrong); 78.9 % with our strict judge | LoCoMo, sealed questions |
+| Fewer tokens, all the evidence | turn selection (`selection="turns"`): **13 668 instead of 104 652 tokens (86.9 % fewer)** at a 16 000 budget, every answer-bearing turn included | LongMemEval-S, 50 questions |
+| Energy for the model to read the context | **98.4 % less** with turn selection at 8 000 tokens, all evidence included for 95.8 % of questions | 50 questions, RTX 4070, `llama3.2:1b` |
+| Smaller wide context | `token_budget="auto"`: **32 % fewer tokens**, 235 against 236 correct | LongMemEval-S, 249 questions |
 
 Caveats that belong next to those figures: the answer rules were written
 while studying misses on the same 500 LongMemEval questions (LoCoMo was
@@ -146,6 +147,20 @@ After that, `issue_pass` with `verified_domain: "example.se"` adds
 "method": "dns_txt", "verified_at": ...}`. The record is checked again after
 30 days. `acts_for` and `scope` are still not checked; only the domain is.
 
+**Standards and key binding.** The pass follows OAuth standards: the
+RFC 8693 token-exchange layout (`profile="rfc8693"`), `scope` carried as
+RFC 9396 `authorization_details`, and, with `holder_jwk`, binding to the
+agent's own key so the pass is only valid with a DPoP proof (RFC 9449); a
+copied pass is useless. The EU digital identity wallet and the IETF work
+on agent identity build on the same OAuth base, so a link to a verified
+company or person (for example via BankID or the EU wallet) can be added
+later as an extra claim. That part is planned, not built.
+
+**Examples.** An agent orders from a supplier, who sees a verified buyer
+domain and a spending limit in `scope`. A support agent asks another
+company's system about a case. An agent books or cancels on a customer's
+behalf, and the booking system can show afterwards who it acted for.
+
 **Verifying is free, for anyone, in three ways:**
 
 1. The MCP tool `verify_pass`, with no key.
@@ -174,6 +189,25 @@ verified domain (`require_verified_domain="example.se"`), and refuses passes
 addressed to someone else: [cap_pass_verify_referens.py](cap_pass_verify_referens.py),
 also at https://cap-shield.se/cap_pass_verify_referens.py. It needs only
 `pyjwt[crypto]` and `requests`.
+
+## When it helps, and when it helps less
+
+So you know what to expect before you plug it in.
+
+**Fits well**
+
+- **One agent that does many things.** Its history mixes topics; each task gets only what concerns it.
+- **Context rebuilt for every call:** agents, RAG, memory that changes between steps. Without selection the model rereads everything each time.
+- **Content and support loops.** Remember what has already been published or answered, and find earlier similar items before writing the next.
+- **Long histories per customer or case,** where only a small part answers today's question.
+
+**Helps less**
+
+- **Short histories.** With little stored, the automatic mode sends all of it; there is little to remove.
+- **Prompts that start the same every time.** Your model provider's cache, or Ollama's, already saves most of that cost.
+- **Questions about everything at once** (summarise it all, count every case). Use the wide escalation context or a larger budget.
+- **Compression** saves bytes on the wire and in storage, not model tokens. Single short messages compress poorly; send them in batches.
+- **The agent pass** shows who an agent acts for and with what mandate. It is not a verified identity of the KYC kind.
 
 ## All tools
 
