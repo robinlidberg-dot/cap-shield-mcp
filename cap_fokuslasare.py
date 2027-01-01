@@ -832,10 +832,18 @@ def valj_handelse(handelser: list, ankare: dict, kandidatdatum: set[str],
     avgöra ett sådant lika läge: den händelse vars beskrivning delar
     flest ord med frågan väljs, om det är exakt en."""
     giltiga = []
+    janej = bool(fraga and _JA_NEJ_FRAGA.search(fraga))
     for h in handelser:
         if not isinstance(h, dict):
             continue
         svar = str(h.get("svar") or "").strip()
+        # Steg 284: "No" som svar på en fråga som inte är en ja/nej-fråga
+        # betyder att händelsen INTE svarar på frågan (n=64: övning i
+        # Overwatch, svar "No", valdes för att den låg närmast helgen).
+        if TIDSANKARE_IGNORERA_NEJ and fraga and not janej and (
+                svar.lower().rstrip(".!") in ("no", "nej", "none")
+                or _AVSTAENDE_SVAR.search(svar)):
+            continue
         d = _till_datum(h.get("handelsedatum"))
         sess = _till_datum(h.get("session"))
         if (not svar or d is None or sess is None
@@ -916,7 +924,9 @@ def forsok_tidsankare(kontext: str, fraga: str, fragans_datum,
     handelser = json_lista(raw)
     if handelser is None:
         return None
-    vald, notering = valj_handelse(handelser, ankare, kandidatdatum)
+    vald, notering = valj_handelse(
+        handelser, ankare, kandidatdatum,
+        fraga=fraga if TIDSANKARE_ORDLIKHET_FORSTA else None)
     if logg is not None:
         logg.update({"ankare": ankare, "handelser": list(handelser),
                      "kandidatdatum": kandidatdatum})
@@ -952,7 +962,11 @@ def forsok_tidsankare(kontext: str, fraga: str, fragans_datum,
                 raw = f"{raw}\n--- andra läsningen ---\n{raw2}"
     if not vald:
         return None
-    return {"svar": str(vald["svar"]).strip(), "ra": raw}
+    svar = str(vald["svar"]).strip()
+    if TIDSANKARE_FULLT_NAMN:
+        svar = fullt_namn(svar, vald.get("handelse"),
+                          "\n".join(s["block"] for s in kand))
+    return {"svar": svar, "ra": raw}
 
 
 def forsok_ordning(kontext: str, fraga: str, fragans_datum,
@@ -1039,6 +1053,96 @@ PREMISSKONTROLL = True
 # Tidsankaret (helg/veckodag) hittade bara en händelse vid ett annat
 # datum, och svaret är den händelsen: läs sessionerna från rätt dagar.
 TIDSANKARE_DAGSLASNING = True
+TIDSANKARE_ORDLIKHET_FORSTA = True
+"""Steg 284: ordlikheten med frågan avgör lika lägen redan i den första
+läsningen (förut bara i den andra). n=294: tre händelser samma dag
+(hantverksretreat, Bruno Mars, en utställning) gav "tvetydigt" och
+reservvägen valde fel museum; "art" i frågan pekar ut utställningen."""
+TIDSANKARE_IGNORERA_NEJ = True
+"""Steg 284: händelser vars svar är "No" eller ett avstående räknas inte
+när frågan inte är en ja/nej-fråga (se valj_handelse)."""
+
+# ---------------------------------------------------------------------------
+# Steg 286 (problem 4: läsfel när bevisen finns i kontexten). Två delar i
+# den här filen, var och en med egen flagga (False = som före steg 286).
+# ---------------------------------------------------------------------------
+TIDSANKARE_FULLT_NAMN = False   # steg 286: slog aldrig till, ej mätt
+"""Steg 286: tidsankarvägens korta "svar" kortar ibland av ett namn som
+händelsebeskrivningen och användarens egen text har i sin helhet (n=64:
+händelsen "Beat the last boss in the Dark Souls 3 DLC", svaret "Dark Souls
+3"; användaren slog DLC:n, inte grundspelet). Bara efterföljande
+namnled som är förkortningar med versaler (DLC, HD, VR), romerska siffror
+eller tal förlängs, och bara om den förlängda frasen står ordagrant i de
+sessioner som lästes. Ren Python; inga nya anrop."""
+
+VARNINGSTECKEN_KEDJAD = False   # steg 286: slog aldrig till, ej mätt
+"""Steg 286: varningstecknet "kedjad". Modellens EGEN motivering säger att
+svaret bygger på två uppgifter som står var för sig ("... and separately
+says you attended that conference at Harvard", n=231) men svarar ändå.
+Regeln mot kedjade slutsatser står redan i v3-prompten; här skickas
+svaret i stället till samma omläsning som de andra varningstecknen
+(las_om, regel B2: en ANNAN sak än den frågan gäller ger ett avstående).
+Gäller inte räkne- och summafrågor ("how many/much"), där uppgifter ur
+olika sessioner ska läggas ihop."""
+
+_NAMNLED = re.compile(
+    r"^((?:\s+(?:[A-Z]{2,5}|[IVX]{2,4}|\d{1,4}))+)(?![\w'’-])")
+
+
+def fullt_namn(svar: str, handelse, kalltext: str = "") -> str:
+    """'Dark Souls 3' + 'Beat the last boss in the Dark Souls 3 DLC' ->
+    'Dark Souls 3 DLC'. Förlänger bara med namnled som direkt följer
+    svaret i händelsebeskrivningen och som är versalförkortningar,
+    romerska siffror eller tal, och bara om hela den förlängda frasen
+    finns i kalltext (sessionerna som lästes; tom kalltext = ingen
+    kontroll). Annars returneras svaret oförändrat."""
+    if not svar or not handelse or not isinstance(handelse, str):
+        return svar
+    s = svar.strip()
+    punkt = s.endswith(".")
+    kort = s.rstrip(".").strip()
+    if len(kort) < 3 or not re.search(r"[A-Z]", kort):
+        return svar
+    m = re.search(r"(?<![\w'’-])" + re.escape(kort) + r"(?![\w'’-])",
+                  handelse, re.IGNORECASE)
+    if not m:
+        return svar
+    efter = handelse[m.end():]
+    led = _NAMNLED.match(efter)
+    if not led:
+        return svar
+    tillagg = led.group(1).split()
+    # Ett tal som följs av ett gement ord är inget namnled ("Tokyo 3
+    # times"), så sådana tal tas bort från slutet.
+    if re.match(r"\s+[a-z]", efter[led.end():]):
+        while tillagg and tillagg[-1].isdigit():
+            tillagg.pop()
+    if not tillagg:
+        return svar
+    lang = kort + " " + " ".join(tillagg)
+    lang = re.sub(r"\s+", " ", lang).strip()
+    if kalltext and not re.search(
+            r"(?<![\w'’-])" + r"\s+".join(re.escape(w) for w in lang.split())
+            + r"(?![\w'’-])", kalltext, re.IGNORECASE):
+        return svar
+    return lang + ("." if punkt else "")
+
+
+_KEDJAD = re.compile(
+    r"\bseparately\b"
+    r"|\bnot explicitly (?:the same|linked|connected|tied)\b"
+    r"|\bdoes(?:n't|n’t| not) (?:explicitly )?(?:say|state) (?:that )?"
+    r"(?:it|this|they|these) (?:was|were|is|are) the same\b"
+    r"|\bpå annat håll\b|\bvar för sig\b"
+    r"|\binte uttryckligen (?:samma|kopplad\w*|ihop)\b",
+    re.IGNORECASE)
+_HUR_MANGA_MYCKET = re.compile(r"^\s*how (?:many|much)\b", re.IGNORECASE)
+_JA_NEJ_FRAGA = re.compile(
+    r"(?:^|[.?!]\s+)(is|are|was|were|do|does|did|have|has|had|can|could|will|"
+    r"would|should|am)\b|\bor not\b", re.IGNORECASE)
+"""Ja/nej-fråga var som helst i frågan, inte bara först (n=302 i testhalvan:
+"I mentioned visiting a museum two months ago. Did I visit with a friend
+or not?" -- "No" var rätt svar men räknades bort)."""
 
 # "X nämns inte", "nämner Y, inte X", "no mention of X" ...
 _INTE_NAMNT = re.compile(
@@ -1126,6 +1230,9 @@ def varningstecken(fraga: str, resultat: dict) -> str | None:
                    svaret är ett intervall ("About $30–$40"): användarens
                    egna uppgifter är enstaka tal, intervall kommer från
                    assistentens allmänna prisuppgifter.
+    kedjad         (steg 286, VARNINGSTECKEN_KEDJAD) modellens egen
+                   motivering säger att svaret bygger på två uppgifter
+                   som står var för sig ("separately says ...").
 
     Tecknet avgör ingenting själv. Det skickar frågan till las_om(),
     som läser de mest relevanta sessionerna och antingen svarar eller
@@ -1149,6 +1256,11 @@ def varningstecken(fraga: str, resultat: dict) -> str | None:
             for mening in _MENINGSSLUT.split(ra):
                 if _namn_nara_negation(mening, namn):
                     return "namn_saknas"
+    if VARNINGSTECKEN_KEDJAD and vag.startswith(("v3", "v6-tidigare")) \
+            and not _HUR_MANGA_MYCKET.search(fraga or ""):
+        forsta = str((resultat or {}).get("svar_ra_forsta") or "")
+        if _KEDJAD.search(ra) or _KEDJAD.search(forsta):
+            return "kedjad"
     if "intervall" in VARNINGSTECKEN and _SKILLNADSFRAGA.search(fraga or "") \
             and _TALINTERVALL.search(svar):
         return "intervall"

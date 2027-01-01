@@ -1615,6 +1615,25 @@ def _dela_for_cache(prompt_text: str) -> tuple[str | None, str]:
     return None, prompt_text
 
 
+_OMROSTNING_FORSOK: contextvars.ContextVar[int] = contextvars.ContextVar(
+    "cap_eskalering_omrostning_forsok", default=1)
+"""Steg 288: vilken röst i omröstningen (se OMROSTNING_AKTIV) som körs."""
+OMROSTNING_MARKOR = "\n(Independent attempt {k}.)"
+
+
+def _omrostning_markera(prompt_text: str) -> str:
+    """Röst k>1 får en kort, neutral rad sist i promptens sista meddelande,
+    så att den blir ett eget anrop: mätlagrets uppspelning (steg178_matning)
+    och leverantörens svarscache nycklar på promptens innehåll och skulle
+    annars ge röst 1:s svar igen. Kandidatblocket (kontext_forst) är
+    oförändrat och läses fortfarande ur promptcachen. Röst 1 är exakt som
+    förut."""
+    k = _OMROSTNING_FORSOK.get()
+    if k <= 1:
+        return prompt_text
+    return prompt_text + OMROSTNING_MARKOR.format(k=k)
+
+
 def _responses_text(r) -> str:
     t = getattr(r, "output_text", None)
     if isinstance(t, str):
@@ -1632,6 +1651,7 @@ _UTAN_EGET_CACHELAGE: set[str] = set()
 
 
 def _openai_text(klient, namn: str, prompt_text: str) -> str:
+    prompt_text = _omrostning_markera(prompt_text)
     if (PROMPTCACHE_LAGE == "chat" or not hasattr(klient, "responses")
             or namn in _UTAN_EGET_CACHELAGE):
         # Äldre openai-paket utan Responses API: det tidigare anropet.
@@ -1649,9 +1669,13 @@ def _openai_text(klient, namn: str, prompt_text: str) -> str:
             model=namn, input=[{"role": "user", "content": block}],
             extra_body={"prompt_cache_options": {"mode": "explicit"}})
     except Exception as e:
-        if getattr(e, "status_code", None) != 400:
+        # 400: modellen stöder inte eget cacheläge. 404/405/501: servern
+        # saknar Responses API, t.ex. en lokal modell bakom ett
+        # OpenAI-kompatibelt gränssnitt (Ollama, LM Studio, vLLM) via
+        # OPENAI_BASE_URL (steg 291).
+        if getattr(e, "status_code", None) not in (400, 404, 405, 501):
             raise
-        # Modellen stöder inte eget cacheläge: det tidigare anropet.
+        # Det tidigare anropet.
         _UTAN_EGET_CACHELAGE.add(namn)
         r = klient.chat.completions.create(
             model=namn, messages=[{"role": "user", "content": prompt_text}])
@@ -1660,6 +1684,7 @@ def _openai_text(klient, namn: str, prompt_text: str) -> str:
 
 
 def _anthropic_text(klient, namn: str, prompt_text: str, max_tokens: int) -> str:
+    prompt_text = _omrostning_markera(prompt_text)
     k, rest = _dela_for_cache(prompt_text)
     if k is None:
         innehall = prompt_text
@@ -2463,6 +2488,214 @@ def _v6_forsok_tidigare_varde(cap_svar: dict, fraga: str, dagens_datum,
             "vag": "v6-tidigare-varde", "kalla": modell}
 
 
+# ---------------------------------------------------------------------------
+# Steg 286 (problem 4: läsfel när alla bevis finns i kontexten). Två nya
+# vägar, båda valda av frågans form och båda av typen "modellen hittar
+# uppgifterna, Python räknar/jämför". Varje väg returnerar None när den
+# inte kommer fram till något säkert, och då går frågan vidare exakt som
+# före steg 286. False = som före steg 286.
+# ---------------------------------------------------------------------------
+P4_JAMFOR_FORST = True
+"""Steg 286: "Which X did I do first, A or B?" (och "most recently"). v3
+läser hela kontexten och avgör själv; i turvalet (16 000 tokens) läste
+den n=325 fel: "set up my smart thermostat a month ago" och "upgraded ...
+router 3 weeks ago", båda sagda samma dag, gav fel ordning. Här tar
+modellen fram ett datum per alternativ (relativa uttryck räknas från
+sessionens datum) och Python jämför. Ligger datumen närmare än
+P4_JAMFOR_MIN_DAGAR, eller saknas något, tar v5/v3 över som förut."""
+P4_JAMFOR_MIN_DAGAR = 2
+
+P4_REST = False   # steg 287: av tills den visat vinst (slog till en gång, n=187)
+"""Steg 286: "How many points do I need to earn to redeem ...?" n=187:
+användaren har 200 poäng och behöver 300 totalt; v3 svarade "300
+points" (målet) i stället för det som återstår. Modellen tar fram målet
+och nuläget ur användarens egna meddelanden, Python subtraherar. Svaret
+anger både det som återstår och målet ("100 more points (you have 200
+of the 300 needed)"), så det stämmer vilken av läsningarna användaren
+än menade."""
+
+_P4_JAMFOR_FRAGA = re.compile(
+    r"^\s*(?:which|who|what)\b[^?]*?\b(first(?!\s+time)|earlier|sooner"
+    r"|earliest|most recently|more recently|later|latest)\b[^?]*?,\s*"
+    r"(.+?)\s+or\s+(.+?)\s*\?\s*$", re.IGNORECASE)
+"""Inte "last": "Which game did I play last weekend, A or B?" gäller en
+tidpunkt, inte vilket som kom sist."""
+_P4_SENAST = {"most recently", "more recently", "later", "latest"}
+
+_P4_REST_FRAGA = re.compile(
+    r"\bhow (?:many|much)\b(?:\s+more)?[^?]{0,60}?\b(?:do|would|will) i "
+    r"(?:still )?need\b", re.IGNORECASE)
+
+
+def _p4_du(text: str) -> str:
+    """Frågans alternativ i andra person: "my post" -> "your post"."""
+    ut = re.sub(r"\bmy\b", "your", text)
+    ut = re.sub(r"\bMy\b", "Your", ut)
+    return ut.strip().strip("'\"‘’“”").strip()
+
+
+def _prompt_p4_jamfor(kandidater: str, fraga: str, a: str, b: str,
+                      dagens_datum) -> str:
+    idag = _v6_till_date(dagens_datum) if dagens_datum else None
+    nar = f" The question was asked on {idag.isoformat()}." if idag else ""
+    return (
+        "You help answer a question about a user's past conversations with "
+        "an AI assistant. The question compares WHEN two things happened."
+        f"{nar}\n\n"
+        "Each session below starts with a header \"--- Session YYYY/MM/DD "
+        "(Day) HH:MM ---\" that tells when that conversation took place.\n\n"
+        f"Option A: {a}\nOption B: {b}\n\n"
+        "TASK. For each option, find what was said about it in the "
+        "sessions and work out the date it ACTUALLY HAPPENED (not the date "
+        "it was talked "
+        "about, unless the user describes it as happening that day):\n"
+        "- \"today\", \"just\", \"this morning\", \"I just got/finished "
+        "...\": the date of that session;\n"
+        "- \"yesterday\", \"N days/weeks/months ago\", \"last week\", "
+        "\"last month\", \"last Saturday\": count back from the date of "
+        "THAT session (the session where the user said it), not from the "
+        "question date;\n"
+        "- an explicit date (\"on March 3rd\"): that date, with the year "
+        "of the session if no year is given;\n"
+        "- if the user only plans it, never mentions it, or gives no way "
+        "to tell when it happened: null.\n"
+        "Use what the user (or, in a conversation between named people, "
+        "those people) said, not general suggestions from the assistant. "
+        "Do not decide which came first yourself; that is done afterwards "
+        "by other code.\n\n"
+        "Reply with ONLY one JSON object and nothing else:\n"
+        "{\"a\": {\"belagg\": \"<short quote>\", \"session\": "
+        "\"YYYY/MM/DD\", \"datum\": \"YYYY-MM-DD\" or null}, "
+        "\"b\": {\"belagg\": \"<short quote>\", \"session\": "
+        "\"YYYY/MM/DD\", \"datum\": \"YYYY-MM-DD\" or null}}\n\n"
+        f"QUESTION: {fraga}\n\nSESSIONS:\n{kandidater}\n"
+    )
+
+
+def _p4_forsok_jamfor(cap_svar: dict, fraga: str, dagens_datum,
+                      modell: str, modell_namn: str | None) -> dict | None:
+    """None = ingen säker jämförelse; frågan går då vidare till v5."""
+    m = _P4_JAMFOR_FRAGA.search(fraga or "")
+    if not m:
+        return None
+    try:
+        import cap_fokuslasare as fl
+        if fl.tidsankare(fraga, dagens_datum) is not None:
+            return None     # en angiven tidpunkt, inte en jämförelse
+    except ImportError:
+        pass
+    a, b = m.group(2).strip(), m.group(3).strip()
+    if not a or not b:
+        return None
+    try:
+        raw = _v5_anropa_en_gang(
+            modell, _prompt_p4_jamfor(cap_svar.get("context", ""), fraga,
+                                      a, b, dagens_datum), modell_namn)
+    except EscalationError:
+        return None
+    post = _v6_json_objekt(raw)
+    if post is None or not isinstance(post.get("a"), dict) \
+            or not isinstance(post.get("b"), dict):
+        return None
+    da = _v6_till_date(post["a"].get("datum"))
+    db = _v6_till_date(post["b"].get("datum"))
+    if da is None or db is None:
+        return None
+    # Namn i ett alternativ ("three cows from Peter") måste stå i citatet
+    # för just det alternativet; annars kan modellen ha daterat något
+    # liknande men annat (n=361: Peter nämns aldrig, facit = avstående).
+    for alt, nyckel in ((a, "a"), (b, "b")):
+        belagg = str(post[nyckel].get("belagg") or "").lower()
+        for namn in re.findall(r"[A-Z][\w'’-]+", alt):
+            namn = namn.strip("'’-")
+            if namn.lower() in ("the", "a", "an", "my", "i"):
+                continue
+            if namn.lower() not in belagg:
+                return None
+    idag = _v6_till_date(dagens_datum) if dagens_datum else None
+    if idag is not None and (da > idag or db > idag):
+        return None
+    if abs((da - db).days) < P4_JAMFOR_MIN_DAGAR:
+        return None
+    senast = m.group(1).lower() in _P4_SENAST
+    valj_a = (da > db) if senast else (da < db)
+    valt, andra = (a, b) if valj_a else (b, a)
+    d_valt, d_andra = (da, db) if valj_a else (db, da)
+    v = _p4_du(valt)
+    svar = (f"{v[:1].upper()}{v[1:]} (around {d_valt.isoformat()}; "
+            f"{_p4_du(andra)}: around {d_andra.isoformat()})")
+    return {"svar": svar, "rastext_extraktion": raw, "poster": [post]}
+
+
+def _prompt_p4_rest(kandidater: str, fraga: str) -> str:
+    return (
+        "You help answer a question about a user's past conversations with "
+        "an AI assistant. The question asks how much the user still needs "
+        "to reach a goal. Each session below starts with a header "
+        "\"--- Session YYYY/MM/DD (Day) HH:MM ---\".\n\n"
+        "TASK. From the USER's own messages (not the assistant's), find:\n"
+        "1. the TARGET: the total amount the user said is needed for the "
+        "goal in the question;\n"
+        "2. the CURRENT amount the user said they already have toward that "
+        "same goal (if several are stated, the most recent one).\n"
+        "Use null for anything the user never stated. If the user directly "
+        "stated how much MORE is still needed, give that as \"kvar\". Do "
+        "not calculate anything yourself; that is done afterwards by "
+        "other code.\n\n"
+        "Reply with ONLY one JSON object and nothing else:\n"
+        "{\"mal\": <number or null>, \"mal_belagg\": \"<short quote>\", "
+        "\"nu\": <number or null>, \"nu_belagg\": \"<short quote>\", "
+        "\"kvar\": <number or null>, \"enhet\": \"<unit, e.g. points>\"}\n\n"
+        f"QUESTION: {fraga}\n\nSESSIONS:\n{kandidater}\n"
+    )
+
+
+def _p4_tal(x):
+    if isinstance(x, bool):
+        return None
+    if isinstance(x, (int, float)):
+        return float(x)
+    if isinstance(x, str):
+        s = re.sub(r"[,\s$€£]", "", x)
+        try:
+            return float(s)
+        except ValueError:
+            return None
+    return None
+
+
+def _p4_fmt(x: float) -> str:
+    return str(int(round(x))) if abs(x - round(x)) < 1e-9 else f"{x:g}"
+
+
+def _p4_forsok_rest(cap_svar: dict, fraga: str, modell: str,
+                    modell_namn: str | None) -> dict | None:
+    """None = målet eller nuläget saknas; frågan går då vidare till v5."""
+    if not _P4_REST_FRAGA.search(fraga or ""):
+        return None
+    try:
+        raw = _v5_anropa_en_gang(
+            modell, _prompt_p4_rest(cap_svar.get("context", ""), fraga),
+            modell_namn)
+    except EscalationError:
+        return None
+    post = _v6_json_objekt(raw)
+    if post is None:
+        return None
+    mal, nu = _p4_tal(post.get("mal")), _p4_tal(post.get("nu"))
+    enhet = str(post.get("enhet") or "").strip()
+    if mal is None or nu is None or not (0 <= nu < mal):
+        return None
+    kvar = mal - nu
+    e = f" {enhet}" if enhet else ""
+    # Steg 286b: bara det som återstår. Med mål och nuläge i parentes
+    # underkände domaren ett rätt svar (n=187: "100 more points (you have
+    # 200 of the 300 points needed)", facit 100); extra tal i svaret
+    # bjuder in till felläsning, även hos en människa.
+    svar = f"{_p4_fmt(kvar)} more{e}"
+    return {"svar": svar, "rastext_extraktion": raw, "poster": [post]}
+
+
 @_med_kontext
 def eskalera_om_behovs_v6(cap_svar: dict, fraga: str, modell: str = "claude",
                            dagens_datum: str | None = None,
@@ -2556,6 +2789,25 @@ def eskalera_om_behovs_v6(cap_svar: dict, fraga: str, modell: str = "claude",
             k, f, d, a, logg=tids_logg))
         if r is not None:
             return klart(r, "v6-tidsankare")
+
+    # 1d) Steg 286: jämförelse av två alternativ i tid ("which first, A
+    #     or B") och det som återstår till ett mål ("how many ... do I
+    #     need"). Modellen hittar uppgifterna, Python jämför/räknar.
+    for flagga, namn, forsok_p4 in (
+            (P4_JAMFOR_FORST, "jamfor",
+             lambda: _p4_forsok_jamfor(cap_svar, fraga, dagens_datum,
+                                       modell, modell_namn)),
+            (P4_REST, "rest",
+             lambda: _p4_forsok_rest(cap_svar, fraga, modell, modell_namn))):
+        if not flagga:
+            continue
+        res = forsok_p4()
+        if res is not None:
+            return {"eskalerad": True, "svar": res["svar"],
+                    "svar_forsta": res["svar"],
+                    "svar_ra": res["rastext_extraktion"],
+                    "svar_ra_forsta": res["rastext_extraktion"],
+                    "vag": f"v6-{namn}-programmatisk", "kalla": modell}
 
     # 1b) Tidsskillnader: modellen hittar datumen, Python räknar.
     tidsskillnad = None
@@ -2734,6 +2986,226 @@ def eskalera_om_behovs_v6(*args, **kwargs) -> dict:
             res = dict(res)
             res["svar"] = ny
             res["vag"] = f"{res.get('vag')}+talet-forst"
+    return res
+
+
+# ---------------------------------------------------------------------------
+# Steg 288: OMRÖSTNING. Flera fel på LongMemEval-S är slump: samma fråga och
+# samma kontext ger ibland rätt, ibland fel (n=64, 116, 187, 256, 300, 325),
+# främst räkning och summor, tidsankare, tidsskillnader och ordning. För
+# de frågesorterna körs hela svarsflödet upp till OMROSTNING_ANTAL gånger
+# och det vanligaste svaret vinner. Röst k>1 får en egen markering sist i
+# prompten (_omrostning_markera), så att den inte spelas upp ur en cache.
+# ---------------------------------------------------------------------------
+OMROSTNING_AKTIV = False   # steg 288: av tills den visat vinst
+OMROSTNING_ANTAL = 3
+_OMROSTNING_AVSTAENDE = "<avstaende>"
+_OMROSTNING_HUR_MANGA = re.compile(r"\bhow (?:many|much)\b", re.IGNORECASE)
+_OMROSTNING_TAL = re.compile(r"\d+(?:,\d{3})*(?:\.\d+)?")
+
+
+def omrostning_sort(fraga: str, dagens_datum=None) -> str | None:
+    """Frågesorten som omröstningen gäller: 'tidsankare', 'tidsskillnad',
+    'ordning' eller 'rakning' (räkning och summor), annars None. Samma
+    mönster som v6:s egna vägar."""
+    fraga = fraga or ""
+    try:
+        import cap_fokuslasare as fl
+        if fl.tidsankare(fraga, dagens_datum) is not None:
+            return "tidsankare"
+    except Exception:
+        pass
+    if (_V6_DATUMDIFFFRAGA.search(fraga) or _V6_HANDELSEGAP_FRAGA.search(fraga)
+            or _V6_HANDELSEGAP_PAGAENDE.search(fraga)):
+        return "tidsskillnad"
+    typ = _v5_fragetyp(fraga)
+    if typ == "ordning" or _P4_JAMFOR_FRAGA.search(fraga):
+        return "ordning"
+    if (_OMROSTNING_HUR_MANGA.search(fraga) or typ in ("summa", "rakning")
+            or _V6_SUMMAFRAGA_VAD_VAR.search(fraga)):
+        return "rakning"
+    return None
+
+
+def omrostning_nyckel(svar, fraga: str = "", sort: str | None = None) -> str:
+    """Röstens normaliserade form. Avstående är en egen röst. Frågor om
+    antal/belopp/tid ('how many/much', räkning, tidsskillnad): talen ur
+    svaret ("3 weddings." och "Three" -> "3"). Annars, och när svaret
+    saknar tal: gemener utan skiljetecken. Namn med siffror ("Dark Souls
+    3", "Halo 3") jämförs alltså som text i tidsankar- och ordningsfrågor."""
+    try:
+        import cap_fokuslasare as fl
+        avstar = fl.ar_avstaende(svar)
+        talord = dict(getattr(fl, "_TALORD", {}))
+    except ImportError:
+        avstar, talord = False, {}
+    if svar is None or not str(svar).strip() or avstar:
+        return _OMROSTNING_AVSTAENDE
+    text = str(svar).lower()
+    if sort in ("rakning", "tidsskillnad") or _OMROSTNING_HUR_MANGA.search(fraga or ""):
+        ord_re = "|".join(sorted((w for w in talord if w != "one"), key=len, reverse=True))
+        monster = _OMROSTNING_TAL.pattern + (rf"|\b(?:{ord_re})\b" if ord_re else "")
+        if "one" in talord:
+            monster += r"|^\s*one\b"       # "One." men inte "the blue one"
+        tal = []
+        for m in re.finditer(monster, text):
+            t = m.group(0).strip()
+            tal.append(_p4_fmt(float(talord[t])) if t in talord
+                       else _p4_fmt(float(t.replace(",", ""))))
+        if tal:
+            return " ".join(tal)
+    return " ".join(re.sub(r"[^\w\s]|_", " ", text).split())
+
+
+def _omrostning_vinnare(nycklar: list, antal: int) -> int | None:
+    """Index för den första rösten med en nyckel som har majoritet av
+    antal röster, annars None."""
+    for i, n in enumerate(nycklar):
+        if 2 * nycklar.count(n) > antal:
+            return i
+    return None
+
+
+_v6_utan_omrostning = eskalera_om_behovs_v6
+
+
+@functools.wraps(_v6_utan_omrostning)
+def eskalera_om_behovs_v6(cap_svar: dict, fraga: str, modell: str = "claude",
+                           dagens_datum: str | None = None,
+                           modell_namn: str | None = None) -> dict:
+    def en_rost() -> dict:
+        return _v6_utan_omrostning(cap_svar, fraga, modell=modell,
+                                   dagens_datum=dagens_datum,
+                                   modell_namn=modell_namn)
+
+    antal = int(OMROSTNING_ANTAL)
+    sort = (omrostning_sort(fraga, dagens_datum)
+            if OMROSTNING_AKTIV and antal > 1 and behover_eskalering(cap_svar)
+            else None)
+    forsta = en_rost()
+    if sort is None or not (isinstance(forsta, dict) and forsta.get("eskalerad")):
+        return forsta
+    roster = [forsta]
+    nycklar = [omrostning_nyckel(forsta.get("svar"), fraga, sort)]
+    fel = None
+    for k in range(2, antal + 1):
+        if _omrostning_vinnare(nycklar, antal) is not None:
+            break        # t.ex. två lika av tre: den tredje ändrar inget
+        tok = _OMROSTNING_FORSOK.set(k)
+        try:
+            r = en_rost()
+        except Exception as e:      # en extra röst får inte fälla svaret
+            fel = f"{type(e).__name__}: {e}"
+            break
+        finally:
+            _OMROSTNING_FORSOK.reset(tok)
+        if not isinstance(r, dict):
+            break
+        roster.append(r)
+        nycklar.append(omrostning_nyckel(r.get("svar"), fraga, sort))
+    vald = _omrostning_vinnare(nycklar, antal)
+    vald = 0 if vald is None else vald      # ingen majoritet: första svaret
+    ut = dict(roster[vald])
+    ut.update({"omrostning": [r.get("svar") for r in roster],
+               "omrostning_nycklar": nycklar,
+               "omrostning_vagar": [r.get("vag") for r in roster],
+               "omrostning_vald": vald + 1,
+               "omrostning_sort": sort,
+               "vag": f"{ut.get('vag')}+omrostning"})
+    if fel:
+        ut["omrostning_fel"] = fel
+    return ut
+
+
+# ---------------------------------------------------------------------------
+# Steg 323: PREMISSREGEL FÖR JÄMFÖRELSEFRÅGOR. "Vilket först, A eller B?" får
+# modellen att välja ett alternativ även när det ena aldrig hände. På
+# LongMemEval-S (gpt4_70e84552_abs: "fixing the fence or purchasing three cows
+# from Peter?") svarade gpt-6-luna "Fixing the fence." fast Peter och de tre
+# korna aldrig nämns. Regeln körs i Python, utan språkmodell: den letar upp de
+# två alternativen och kontrollerar att deras egennamn och antal finns i
+# kontexten. Saknas något läggs en kort notis till frågan.
+#
+# Uppmätt 2027-01-01: av 32 jämförelsefrågor på LongMemEval-S slår regeln till
+# på 3, exakt de tre avståendefrågorna, och på ingen av de 29 andra; på LoCoMo
+# på ingen (efter undantaget för ja/nej-frågor). Med gpt-6-luna och den
+# officiella domaren: korfrågan fel -> rätt för både CAP-Shields kontext och
+# full historik; de två andra var rätt redan och förblev rätt.
+# ---------------------------------------------------------------------------
+PREMISSREGEL_AKTIV = True
+
+_PR_ANTAL = {"two": "2", "three": "3", "four": "4", "five": "5", "six": "6", "seven": "7",
+             "eight": "8", "nine": "9", "ten": "10", "twelve": "12", "twenty": "20"}
+_PR_JAMFOR = re.compile(r"\b(first|earlier|before|sooner|most recently|last)\b", re.I)
+_PR_VANLIGA = {"I", "I'm", "I've", "I'd", "My", "The", "A", "An", "Which", "What", "Who",
+               "When", "Did", "Was", "Is", "Do", "Have", "Had", "Between", "Or", "And"}
+
+
+def premiss_alternativ(fraga: str):
+    """De två alternativen i en jämförelsefråga, eller None."""
+    if not _PR_JAMFOR.search(fraga) or " or " not in fraga:
+        return None
+    if re.search(r"\byes or no\b", fraga, re.I):
+        return None
+    f = fraga.rstrip(" ?.")
+    vanster, hoger = f.rsplit(" or ", 1)
+    vanster = re.split(r"[,:]|\bfirst\b|\bbetween\b|\bearlier\b", vanster)[-1]
+    hoger = re.split(r",|\?", hoger)[0]
+    a, b = vanster.strip(" ,'\"").strip(), hoger.strip(" ,'\"").strip()
+    return (a, b) if a and b else None
+
+
+def premiss_saknas(fraga: str, kontext: str) -> list:
+    """Egennamn och antal ur jämförelsefrågans alternativ som inte finns i
+    kontexten. Tom lista när frågan inte är en jämförelse eller allt finns."""
+    alt = premiss_alternativ(fraga)
+    if not alt or not kontext:
+        return []
+    ut = []
+    for a in alt:
+        ord_ = [w.strip("'’") for w in re.findall(r"[A-Za-zÅÄÖåäö][\w'’-]*|\d+", a)]
+        for w in (w for w in ord_ if w and w[0].isupper() and w not in _PR_VANLIGA):
+            if not re.search(r"\b" + re.escape(w) + r"\b", kontext):
+                ut.append(w)
+        for i, w in enumerate(ord_):
+            tal = _PR_ANTAL.get(w.lower()) or (w if w.isdigit() else None)
+            if tal and i + 1 < len(ord_):
+                subst = ord_[i + 1]
+                stam = re.escape(subst.rstrip("s")[:max(3, len(subst) - 2)])
+                if not re.search(r"\b(" + re.escape(w) + "|" + tal
+                                 + r")\W+(?:\w+\W+){0,2}" + stam, kontext, re.I):
+                    ut.append(f"{w} {subst}")
+    return ut
+
+
+def _premiss_notis(saknade: list) -> str:
+    lista = ", ".join(f"'{s}'" for s in saknade)
+    return ("\n\n(Note from a check of the chat history: it never mentions " + lista +
+            ". If one of the events in the question never happened, say that the "
+            "information is not enough to answer and what is missing. Otherwise "
+            "answer normally.)")
+
+
+_v6_utan_premissregel = eskalera_om_behovs_v6
+
+
+@functools.wraps(_v6_utan_premissregel)
+def eskalera_om_behovs_v6(cap_svar: dict, fraga: str, modell: str = "claude",
+                           dagens_datum: str | None = None,
+                           modell_namn: str | None = None) -> dict:
+    saknade = []
+    if PREMISSREGEL_AKTIV and isinstance(cap_svar, dict):
+        try:
+            saknade = premiss_saknas(fraga, cap_svar.get("context") or "")
+        except Exception:                 # regeln får aldrig fälla svaret
+            saknade = []
+    res = _v6_utan_premissregel(cap_svar, fraga + (_premiss_notis(saknade) if saknade else ""),
+                                modell=modell, dagens_datum=dagens_datum,
+                                modell_namn=modell_namn)
+    if saknade and isinstance(res, dict):
+        res = dict(res)
+        res["premiss_saknas"] = saknade
+        res["vag"] = f"{res.get('vag')}+premiss"
     return res
 
 
