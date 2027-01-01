@@ -38,9 +38,11 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import math
 import re
 import sys
 import contextvars
+import collections
 import functools
 from typing import Callable
 
@@ -3206,6 +3208,138 @@ def eskalera_om_behovs_v6(cap_svar: dict, fraga: str, modell: str = "claude",
         res = dict(res)
         res["premiss_saknas"] = saknade
         res["vag"] = f"{res.get('vag')}+premiss"
+    return res
+
+
+# ---------------------------------------------------------------------------
+# Steg 324: RÄTT-PERSON-KONTROLL för samtal mellan två personer (LoCoMo).
+# Frågor som "What did Gina receive from a dance contest?" tillskriver den ena
+# personen något som den andra berättade om sig själv, och modellen svarade
+# med den andras upplevelse. Kontrollen körs i Python, utan språkmodell: den
+# tar de repliker som bäst matchar frågan (IDF-viktat) och avgör med pronomen
+# vems upplevelse de beskriver ("I/my" = talarens, "you/your" = den andras).
+# Pekar de klart på den andra personen läggs en notis till frågan.
+#
+# Utvecklad på steg 279:s lästa urval (300 frågor): kategori 5 +7/-0; en
+# slutledningsfråga ("Would Melanie be considered ...?") förlorades och
+# ja/nej-frågor undantas därför.
+#
+# Bekräftad 2027-01-01 på den förseglade kontrollmängden
+# steg324_orord_testmangd.json (126 orörda frågor, beslutsregeln bestämd i
+# förväg): kategori 5 27 -> 29 (+2/-0), kategori 2 31 -> 31 och kategori 4
+# 55 -> 55 (+0/-0). 28 frågor flaggades. Kontrollmängden saknar kategori 1
+# och 3. Resultat: steg324_resultat.json. Därför PÅ.
+# ---------------------------------------------------------------------------
+RATTPERSON_AKTIV = True
+RATTPERSON_ANDEL = 0.8
+RATTPERSON_MARGINAL = 3.0
+
+_RP_STOPP = set("""a an the and or but of to in on at for with from by about as is are was were be been being
+do does did done have has had what which who whom whose when where why how that this these those it its
+he she they them his her their him i you we my your our me us one ones any some there here than then so
+if into out up down over after before while during since until also just very can could would should will
+may might must not no yes more most much many such own same other another each every all both few new recently
+kind type way thing things time times first last ever never always often usually really like get got make made
+""".split())
+_RP_FORSTA = re.compile(r"\b(i|i'm|i've|i'd|i'll|my|me|mine|myself|we|our|us)\b", re.I)
+_RP_ANDRA = re.compile(r"\b(you|your|you're|you've|yours|yourself)\b", re.I)
+_RP_JANEJ = re.compile(r"^\s*(would|is|are|does|do|did|can|could|has|have|was|were|will|should)\b", re.I)
+
+
+def _rp_ord(text: str) -> list:
+    ut = []
+    for w in re.findall(r"[a-zA-Z][a-zA-Z'-]+", text.lower()):
+        w = w.strip("'-")
+        if w.endswith("'s"):
+            w = w[:-2]
+        if len(w) > 4 and w.endswith("ing"):
+            w = w[:-3]
+        elif len(w) > 3 and w.endswith("ed"):
+            w = w[:-2]
+        elif len(w) > 3 and w.endswith("s") and not w.endswith("ss"):
+            w = w[:-1]
+        if len(w) > 2 and w not in _RP_STOPP:
+            ut.append(w)
+    return ut
+
+
+def ratt_person(fraga: str, kontext: str) -> dict | None:
+    """None, eller {"namn": X, "andra": Y, "vikt": {...}} när frågan troligen
+    tillskriver X något som Y berättade om sig själv."""
+    if not fraga or not kontext or _RP_JANEJ.match(fraga):
+        return None
+    rep = []
+    for rad in kontext.split("\n"):
+        m = re.match(r"^([A-Z][\w'-]{1,30}): (.+)$", rad.strip())
+        if m:
+            rep.append((m.group(1), m.group(2)))
+    talare = collections.Counter(t for t, _ in rep)
+    if len(talare) < 2:
+        return None
+    tva = [t for t, _ in talare.most_common(2)]
+    i_fragan = [t for t in tva if re.search(r"\b" + re.escape(t) + r"\b", fraga)]
+    if len(i_fragan) != 1:
+        return None
+    x = i_fragan[0]
+    y = tva[1] if tva[0] == x else tva[0]
+    namn = {x.lower(), y.lower()}
+    q = [w for w in set(_rp_ord(fraga)) if w not in namn]
+    if len(q) < 2:
+        return None
+    n = len(rep)
+    toks = [set(_rp_ord(t)) for _, t in rep]
+    df = collections.Counter()
+    for s in toks:
+        df.update(s)
+    idf = {w: math.log((n + 1) / (df[w] + 0.5)) for w in q}
+    poang = [sum(idf[w] for w in q if w in s) for s in toks]
+    topp = max(poang) if poang else 0
+    if topp <= 0:
+        return None
+    vikt = {x: 0.0, y: 0.0}
+    for i in range(n):
+        if poang[i] < RATTPERSON_ANDEL * topp:
+            continue
+        s, text = rep[i]
+        f, a = bool(_RP_FORSTA.search(text)), bool(_RP_ANDRA.search(text))
+        if a and not f:
+            agare = y if s == x else x
+        else:
+            agare = s
+        vikt[agare] += poang[i]
+    if vikt[y] > 0 and vikt[y] >= RATTPERSON_MARGINAL * max(vikt[x], 1e-9):
+        return {"namn": x, "andra": y, "vikt": {k: round(v, 1) for k, v in vikt.items()}}
+    return None
+
+
+def _rattperson_notis(r: dict) -> str:
+    x, y = r["namn"], r["andra"]
+    return (f"\n\n(Note from a check of the conversation: the passages that best match "
+            f"this question describe {y}'s own experience, not {x}'s. If the question "
+            f"attributes to {x} something that only {y} did or said, answer that the "
+            f"information about {x} is not available. Otherwise answer normally.)")
+
+
+_v6_utan_rattperson = eskalera_om_behovs_v6
+
+
+@functools.wraps(_v6_utan_rattperson)
+def eskalera_om_behovs_v6(cap_svar: dict, fraga: str, modell: str = "claude",
+                           dagens_datum: str | None = None,
+                           modell_namn: str | None = None) -> dict:
+    flagga = None
+    if RATTPERSON_AKTIV and isinstance(cap_svar, dict):
+        try:
+            flagga = ratt_person(fraga, cap_svar.get("context") or "")
+        except Exception:                 # kontrollen får aldrig fälla svaret
+            flagga = None
+    res = _v6_utan_rattperson(cap_svar, fraga + (_rattperson_notis(flagga) if flagga else ""),
+                              modell=modell, dagens_datum=dagens_datum,
+                              modell_namn=modell_namn)
+    if flagga and isinstance(res, dict):
+        res = dict(res)
+        res["ratt_person"] = flagga
+        res["vag"] = f"{res.get('vag')}+rattperson"
     return res
 
 
